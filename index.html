@@ -117,125 +117,266 @@
   <div class="state" id="state">Paused</div>
   <cast-media-player></cast-media-player>
 
-<script id="fs" type="x-shader/x-fragment">
+
+<!-- ======================================================================= shader library: one small program per style -->
+<script id="lib" type="x-shader/x-fragment">
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
-uniform vec2 uRes; uniform float uTime, uBeat, uBeatT, uEnergy, uValence, uSpeed, uIntro, uSeed, uHasArt, uPlaying;
-uniform int uStyle; uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D uArt;
-
-float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32 + uSeed); return fract(p.x * p.y); }
+uniform vec2 uRes; uniform float uTime, uBeatT, uBar2, uEnergy, uValence, uSpeed, uBright, uSeed, uHasArt, uPlaying, uKickAmt;
+uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D uArt;
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
 float fbm(vec2 p) { float v = 0.0, a = 0.5; mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
   for (int i = 0; i < 5; i++) { v += a * noise(p); p = r * p * 2.02 + 3.1; a *= 0.5; } return v; }
-vec3 pal(float t) { t = fract(t); return t < 0.333 ? mix(uC0, uC1, t * 3.0) : t < 0.666 ? mix(uC1, uC2, t * 3.0 - 1.0) : mix(uC2, uC3, t * 3.0 - 2.0); }
+// the cover's four colours as a loop (dark → colour → colour → light → back), smooth all the way round, so a moving
+// value never meets a hard edge where it wraps
+vec3 pal(float t) { t = fract(t) * 4.0; vec3 a = t < 1.0 ? uC0 : t < 2.0 ? uC1 : t < 3.0 ? uC2 : uC3; vec3 b = t < 1.0 ? uC1 : t < 2.0 ? uC2 : t < 3.0 ? uC3 : uC0;
+  float f = fract(t); return mix(a, b, f * f * (3.0 - 2.0 * f)); }
 vec3 art(vec2 uv) { return uHasArt > 0.5 ? texture2D(uArt, clamp(uv, 0.002, 0.998)).rgb : pal(uv.x * 0.5 + uv.y * 0.5); }
-// a soft kick on each beat: 1 at the beat, fading over it
-float kick() { return exp(-uBeatT * 7.0) * (0.35 + 0.65 * uEnergy) * uPlaying; }
+// the cover filling the screen (kept square, centred)
+vec2 screenArt(vec2 uv) { return (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0) * 0.62 + 0.5; }
+// a soft kick on each beat: a quick rise, then fading over the beat
+// a gentle swell on each beat: rises over the first quarter of the beat and settles to nothing before the next one,
+// so it never steps from one frame to the next
+float kick() { float b = uBeatT; return smoothstep(0.0, 0.22, b) * (1.0 - smoothstep(0.22, 0.95, b)) * (0.35 + 0.65 * uEnergy) * uPlaying * uKickAmt; }
+</script>
 
-void main() {
-  vec2 uv = gl_FragCoord.xy / uRes; vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
-  float t = uTime * uSpeed; vec3 col = vec3(0.0); float k = kick();
-
-  if (uStyle == 0) {            // AURORA: slow domain-warped light, the cover's colours
+<script type="x-shader/x-fragment" class="style" data-name="Aurora">
     vec2 q = vec2(fbm(p * 0.8 + t * 0.04), fbm(p * 0.8 - t * 0.03 + 5.2));
     vec2 r = vec2(fbm(p * 1.0 + 2.2 * q + t * 0.05 + 1.7), fbm(p * 1.0 + 2.2 * q - t * 0.045 + 9.2));
     float f = smoothstep(0.15, 0.85, fbm(p * 0.9 + 1.8 * r));
-    // curtains of light that sway slowly, lit from the cover's palette
     float curtain = pow(0.5 + 0.5 * sin(p.x * 3.0 + r.y * 5.0 + t * 0.12), 3.0) * smoothstep(-0.6, 0.5, p.y + 0.3 * q.x);
     col = mix(uC0 * 0.35, pal(f * 0.8 + 0.15 + t * 0.008), 0.25 + 0.6 * f);
     col += pal(0.45 + r.x * 0.4) * curtain * (0.35 + 0.25 * k);
     col *= 1.0 - 0.55 * dot(p * 0.8, p * 0.8);
-  } else if (uStyle == 1) {     // PULSE: rings thrown out on every beat, bloom on the kick
-    vec2 c = p - vec2(-0.42, 0.0); float d = length(c); float a = atan(c.y, c.x);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Pulse">
+    vec2 c = p - vec2(-0.42, 0.0); float d = length(c);
     float rings = 0.0;
-    for (int i = 0; i < 4; i++) { float age = uBeatT + float(i); float rad = age * 0.55; float w = 0.012 + age * 0.02;
-      rings += exp(-abs(d - rad) / w) * exp(-age * 0.9); }
-    float wob = fbm(vec2(a * 2.0, d * 3.0 - t * 0.6)) ;
-    col = pal(d * 0.6 - t * 0.04 + wob * 0.3) * (0.22 + 0.55 * wob);
-    col += pal(0.15 + d * 0.3) * rings * (1.3 + uEnergy);
-    col += pal(0.6) * exp(-d * 3.5) * k * 1.6;
-  } else if (uStyle == 2) {     // NEON: a synthwave horizon, the grid running at the tempo
+    // one ring every two beats, travelling slowly outwards
+    for (int i = 0; i < 3; i++) { float age = uBar2 + float(i); float rad = age * 0.42; float w = 0.03 + age * 0.03 + px;
+      rings += exp(-abs(d - rad) / w) * exp(-age * 1.1) * smoothstep(0.0, 0.15, age); }
+    // texture around the centre from its direction (no seam where the angle wraps)
+    vec2 dir = c / max(d, 1e-3);
+    float wob = mix(0.5, fbm(dir * 1.6 + vec2(0.0, d * 3.0 - t * 0.6)), smoothstep(0.05, 0.45, d));   // calm at the centre
+    col = pal(d * 0.5 - t * 0.04 + wob * 0.25) * (0.2 + 0.45 * wob);
+    col += pal(0.15 + d * 0.3) * rings * (0.45 + 0.9 * uKickAmt) * (0.8 + 0.4 * uEnergy);
+    col += pal(0.6) * exp(-d * 3.5) * k * 0.9;
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Neon">
     float hz = -0.06; vec3 sky = mix(uC3 * 0.25, uC1 * 0.9, smoothstep(0.6, hz, p.y));
-    vec2 sc = p - vec2(0.25, 0.16); float sun = smoothstep(0.26, 0.25, length(sc));
-    float stripes = step(0.5, fract((p.y - 0.02) * 26.0 - t * 0.4)) + step(0.12, p.y);
-    col = sky + pal(0.2 + p.y) * sun * min(stripes, 1.0) * 1.2 + pal(0.25) * exp(-length(sc) * 4.0) * (0.6 + k);
-  } else if (uStyle == 3) {     // LIQUID: slow blobs of colour melting into each other
+    vec2 sc = p - vec2(0.25, 0.16); float sr = length(sc);
+    float sun = smoothstep(0.25 + px, 0.25 - px, sr);
+    // sun stripes, edges softened by one pixel so they don't crawl
+    float sp = fract((p.y - 0.02) * 26.0 - t * 0.15); float sw = px * 26.0 * 1.5;
+    float stripes = max(smoothstep(0.5 - sw, 0.5 + sw, sp) * (1.0 - smoothstep(1.0 - sw, 1.0, sp)), smoothstep(0.12 - px, 0.12 + px, p.y));
+    col = sky + pal(0.2 + p.y) * sun * stripes * 1.2 + pal(0.25) * exp(-sr * 4.0) * (0.6 + k);
+    if (p.y < hz) {
+      float dy = hz - p.y + 0.001; float z = 0.35 / dy; vec2 g = vec2(p.x * z, z + t * 0.7);
+      vec2 d = 0.5 - abs(fract(g) - 0.5);                     // distance to the nearest line
+      vec2 w = vec2(px * z, px * z * z / 0.35) * 1.3;         // a pixel, measured in grid units
+      float lx = 1.0 - smoothstep(0.0, w.x + 0.015, d.x), ly = 1.0 - smoothstep(0.0, w.y + 0.015, d.y);
+      float fade = smoothstep(0.45, 0.08, max(w.x, w.y));     // distant lines thinner than a pixel fade into a glow
+      float line = max(lx, ly) * fade;
+      col = mix(uC3 * 0.08 + pal(0.3) * 0.12 * (1.0 - fade), pal(0.3) * (1.2 + k), line) + col * 0.15;
+    }
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Liquid">
     float v = 0.0; vec3 acc = vec3(0.0);
     for (int i = 0; i < 6; i++) { float fi = float(i); vec2 c = 0.55 * vec2(sin(t * 0.13 * (1.0 + fi * 0.21) + fi * 1.7), cos(t * 0.11 * (1.0 + fi * 0.17) + fi * 2.3));
       c.x *= uRes.x / uRes.y * 0.8; float m = 0.13 / (dot(p - c, p - c) + 0.035); v += m; acc += pal(fi / 6.0 + 0.25) * m; }
     vec3 blobs = acc / v;
     float edge = smoothstep(1.1, 3.6, v);
     col = mix(mix(uC0 * 0.35, uC1 * 0.45, uv.y), blobs * 1.25, edge) * (0.9 + 0.2 * k);
-    col += blobs * pow(edge, 4.0) * 0.25;
-    col += pal(0.7) * smoothstep(5.0, 9.0, v) * 0.25;
-    col += 0.05 * fbm(p * 3.0 + t * 0.1);
-  } else if (uStyle == 4) {     // PRISM: a kaleidoscope cut from the cover itself
-    vec2 c = p; float r = length(c); float a = atan(c.y, c.x) + t * 0.05;
-    float seg = 3.14159 / (5.0 + floor(uSeed * 4.0)); a = mod(a, 2.0 * seg); a = abs(a - seg);
+    col += blobs * pow(edge, 4.0) * 0.25 + pal(0.7) * smoothstep(5.0, 9.0, v) * 0.25;
+    col += 0.04 * fbm(p * 3.0 + t * 0.1);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Prism" data-art="1">
+    float r = length(p); float seg = 3.14159265 / (5.0 + floor(uSeed * 4.0));
+    float a = mod(atan(p.y, p.x) + t * 0.05, 2.0 * seg); a = abs(a - seg);
     float z = 0.95 + 0.3 * sin(t * 0.06) - k * 0.08;
     vec2 q = vec2(cos(a), sin(a)) * r * z + 0.5 + 0.12 * vec2(sin(t * 0.05), cos(t * 0.04));
-    // a second, counter-turning layer folded in: the facets of a slowly turning prism
-    float a2 = atan(c.y, c.x) - t * 0.035; a2 = mod(a2, 2.0 * seg); a2 = abs(a2 - seg);
+    float a2 = mod(atan(p.y, p.x) - t * 0.035, 2.0 * seg); a2 = abs(a2 - seg);
     vec2 q2 = vec2(cos(a2), sin(a2)) * r * (z * 1.7) + 0.5;
     vec3 c1 = art(abs(fract(q * 0.5) * 2.0 - 1.0)), c2 = art(abs(fract(q2 * 0.5) * 2.0 - 1.0));
     col = mix(c1, c2, 0.35 + 0.15 * sin(t * 0.1)) * (0.85 + 0.5 * k);
     col *= smoothstep(1.35, 0.15, r) * 0.95;
-  } else if (uStyle == 5) {     // FILM: the cover projected warm, with grain, gate weave and light leaks
-    vec2 q = uv; q.y += 0.002 * sin(uTime * 13.0); q = (q - 0.5) * vec2(uRes.x / uRes.y, 1.0) * 0.62 + 0.5;
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Film" data-art="1">
+    vec2 q = screenArt(uv); q.y += 0.0008 * sin(t * 4.0);
     vec3 a = art(q) * 0.55 + art(q + 0.01) * 0.25 + art(q - 0.012) * 0.2;
     a = mix(a, vec3(dot(a, vec3(0.3, 0.59, 0.11))), 0.25) * vec3(1.08, 0.97, 0.82);
     float leak = smoothstep(0.9, 0.0, length(p - vec2(0.9 * sin(t * 0.09), 0.5 * cos(t * 0.07))));
     col = a * 0.62 + vec3(1.0, 0.55, 0.25) * leak * 0.28;
-    col += (hash(gl_FragCoord.xy + floor(uTime * 24.0)) - 0.5) * 0.09;
+    // grain at 12 frames a second, in 2-pixel grains, so it reads as film rather than flicker
+    col += (hash(floor(gl_FragCoord.xy * 0.5) + floor(uTime * 12.0) * 1.37) - 0.5) * 0.022;
     col *= 1.0 - 0.75 * dot(p * 0.9, p * 0.9);
-  } else if (uStyle == 6) {     // VINYL ROOM: warm low light with drifting dust, the record does the moving
-    col = mix(uC0 * 0.18, uC2 * 0.35, smoothstep(-0.6, 0.8, p.x + 0.3 * fbm(p * 2.0 + t * 0.03)));
-    col += pal(0.4) * exp(-length(p - vec2(-0.45, 0.0)) * 2.2) * (0.25 + 0.2 * k);
-    for (int i = 0; i < 3; i++) { vec2 g = p * (14.0 + float(i) * 9.0) + vec2(t * 0.15, -t * 0.25 * (1.0 + float(i)));
-      vec2 id = floor(g); float h = hash(id); vec2 f = fract(g) - 0.5 - (vec2(hash(id + 1.3), hash(id + 7.1)) - 0.5) * 0.6;
-      col += vec3(1.0, 0.9, 0.75) * step(0.93, h) * smoothstep(0.08, 0.0, length(f)) * 0.35; }
-  } else {                      // NEBULA: flying through stars and coloured gas, faster with more energy
-    vec2 q = p; float spd = 0.15 + 0.6 * uEnergy;
-    float neb = fbm(q * 1.6 + vec2(t * 0.03, 0.0)) * fbm(q * 2.7 - t * 0.02 + 4.0);
-    col = pal(neb * 1.6 + 0.2) * neb * 1.7;
-    for (int i = 0; i < 4; i++) { float depth = fract(float(i) * 0.25 + t * spd * 0.1); float s = mix(18.0, 1.5, depth);
-      vec2 g = q * s + float(i) * 7.3; vec2 id = floor(g); vec2 f = fract(g) - 0.5; float h = hash(id);
-      col += vec3(0.9, 0.92, 1.0) * step(0.86, h) * smoothstep(0.06 * depth + 0.01, 0.0, length(f)) * depth * (1.3 + k); }
-  }
-  // NEON's grid floor, running towards you at the tempo
-  if (uStyle == 2 && p.y < -0.06) { float z = 0.35 / (-0.06 - p.y + 0.001); vec2 g = vec2(p.x * z, z + t * 1.6);
-    vec2 d = abs(fract(g) - 0.5); float line = max(smoothstep(0.47, 0.5, d.x), smoothstep(0.45, 0.5, d.y));
-    col = mix(uC3 * 0.08, pal(0.3) * (1.2 + k), line * smoothstep(8.0, 0.5, z)) + col * 0.15; }
-
-  col *= uIntro;
-  col = col / (1.0 + col * 0.35);                 // gentle highlight roll-off
-  col = pow(max(col, 0.0), vec3(0.95));
-  gl_FragColor = vec4(col, 1.0);
-}
 </script>
 
+<script type="x-shader/x-fragment" class="style" data-name="Vinyl">
+    col = mix(uC0 * 0.18, uC2 * 0.35, smoothstep(-0.6, 0.8, p.x + 0.3 * fbm(p * 2.0 + t * 0.03)));
+    col += pal(0.4) * exp(-length(p - vec2(-0.45, 0.0)) * 2.2) * (0.25 + 0.2 * k);
+    for (int i = 0; i < 3; i++) { float s = 10.0 + float(i) * 7.0; vec2 g = p * s + vec2(t * 0.15, -t * 0.25 * (1.0 + float(i)));
+      vec2 id = floor(g); float h = hash(id); vec2 f = fract(g) - 0.5 - (vec2(hash(id + 1.3), hash(id + 7.1)) - 0.5) * 0.6;
+      float rr = max(0.05, px * s * 1.6);
+      col += vec3(1.0, 0.9, 0.75) * step(0.93, h) * smoothstep(rr, 0.0, length(f)) * 0.3; }
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Nebula">
+    float spd = 0.1 + 0.35 * uEnergy;
+    float neb = fbm(p * 1.6 + vec2(t * 0.03, 0.0)) * fbm(p * 2.7 - t * 0.02 + 4.0);
+    col = pal(neb * 1.6 + 0.2) * neb * 1.7;
+    for (int i = 0; i < 4; i++) { float depth = fract(float(i) * 0.25 + t * spd * 0.1); float s = mix(18.0, 1.5, depth);
+      vec2 g = p * s + float(i) * 7.3; vec2 id = floor(g); vec2 f = fract(g) - 0.5; float h = hash(id + float(i) * 3.7);
+      float rr = max(0.06 * depth + 0.01, px * s * 1.5);
+      // stars fade in from far away and out as they pass, never popping
+      float life = smoothstep(0.0, 0.15, depth) * smoothstep(1.0, 0.8, depth);
+      col += vec3(0.9, 0.92, 1.0) * step(0.86, h) * smoothstep(rr, 0.0, length(f)) * depth * life * (1.3 + k); }
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Ripple">
+    // light through moving water, the pool lit in the cover's colours
+    vec2 q = p * 4.0 - 250.0; vec2 i2 = q; float c = 1.0; float inten = 0.005;
+    for (int n = 0; n < 4; n++) { float tt = t * 0.35 * (1.0 - 3.5 / float(n + 1));
+      i2 = q + vec2(cos(tt - i2.x) + sin(tt + i2.y), sin(tt - i2.y) + cos(tt + i2.x));
+      c += 1.0 / length(vec2(q.x / (sin(i2.x + tt) / inten), q.y / (cos(i2.y + tt) / inten))); }
+    c /= 4.0; c = 1.17 - pow(c, 1.4); float v = pow(abs(c), 8.0);
+    col = mix(uC0 * 0.3, pal(0.4 + 0.1 * sin(t * 0.05)) * 0.55, 0.35 + 0.25 * fbm(p * 1.5 + t * 0.05));
+    col += mix(pal(0.7), vec3(1.0), 0.35) * clamp(v, 0.0, 1.0) * (0.55 + 0.2 * k);
+    col *= 1.0 - 0.45 * dot(p, p);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Bloom">
+    // petals opening and turning around a point of light, the layers turning against each other
+    vec2 c = p - vec2(0.42, 0.0); float r = length(c), a = atan(c.y, c.x);
+    float n = 5.0 + floor(uSeed * 4.0);
+    col = mix(uC0 * 0.2, uC1 * 0.25, uv.y) + pal(0.3) * 0.08 * fbm(p * 2.0 + t * 0.05);
+    for (int i = 0; i < 5; i++) { float fi = 4.0 - float(i);
+      float rot = t * 0.07 * (mod(fi, 2.0) * 2.0 - 1.0) + fi * 0.5;
+      float petal = abs(cos((a + rot) * n * 0.5));
+      float R = (0.12 + fi * 0.1) * (0.72 + 0.28 * petal) * (1.0 + 0.06 * k + 0.02 * sin(t * 0.3 + fi));
+      float m = smoothstep(R + px * 2.0, R - px * 2.0, r);
+      col = mix(col, pal(0.12 + fi * 0.17) * (0.45 + 0.55 * petal) * (0.75 + 0.25 * (1.0 - fi / 4.0)), m * 0.6); }
+    col += pal(0.9) * exp(-r * 9.0) * (0.35 + k);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Laser">
+    // beams fanning up from the floor through haze, sweeping with the song and flaring on the beat
+    vec2 o = vec2(0.0, -0.62); vec2 d = p - o; float a = atan(d.x, d.y); float r = length(d);
+    float haze = fbm(p * 1.8 + vec2(t * 0.05, -t * 0.08));
+    col = uC0 * 0.12 + pal(0.3) * haze * 0.18;
+    for (int i = 0; i < 7; i++) { float fi = float(i);
+      float ang = (fi - 3.0) * 0.21 + 0.22 * sin(t * 0.16 + fi * 0.9 + uSeed * 6.0);
+      float w = abs(a - ang); float beam = 0.0035 / (w + 0.0035 + px * 0.5);
+      col += pal(fi / 7.0 + 0.1) * beam * exp(-r * 0.7) * (0.25 + 0.55 * haze) * (0.45 + 0.9 * k); }
+    col += pal(0.55) * exp(-length(p - o) * 2.5) * (0.2 + 0.6 * k);
+    col = min(col, vec3(2.0));
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Halftone" data-art="1">
+    // the cover as printed dots, swelling on the beat
+    float s = 64.0; mat2 R = mat2(0.966, -0.259, 0.259, 0.966), Ri = mat2(0.966, 0.259, -0.259, 0.966);
+    vec2 g = R * (gl_FragCoord.xy / uRes.y) * s; vec2 id = floor(g) + 0.5; vec2 f = fract(g) - 0.5;
+    vec2 sp = (Ri * (id / s)) * vec2(uRes.y / uRes.x, 1.0);           // the dot's centre, 0..1 across the screen
+    vec2 q = screenArt(sp) + 0.04 * vec2(sin(t * 0.05), cos(t * 0.04));
+    vec3 c = art(q); float lum = dot(c, vec3(0.3, 0.59, 0.11));
+    float rad = sqrt(clamp(lum * 1.1, 0.0, 1.0)) * 0.52 * (0.9 + 0.18 * k);
+    float w = px * s * 1.2;
+    float dotm = smoothstep(rad + w, rad - w, length(f));
+    col = mix(uC0 * 0.25, c * 1.15, dotm);
+    col *= 1.0 - 0.4 * dot(p, p);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Tunnel" data-art="1">
+    // flying down a tunnel lined with the cover, at the song's pace
+    vec2 c = p - vec2(0.38, 0.0); float r = max(length(c), 0.02);
+    float a = atan(c.y, c.x) / 3.14159265;                           // -1..1
+    vec2 q = vec2(abs(a) + t * 0.006, 0.35 / r + t * 0.16);             // mirrored: no seam
+    vec3 a1 = art(abs(fract(q * vec2(1.0, 0.5)) * 2.0 - 1.0));
+    float fog = smoothstep(0.0, 0.55, r);
+    col = mix(pal(0.6) * 0.3, a1 * (0.8 + 0.4 * k), fog) * (0.35 + 0.65 * fog);
+    col += pal(0.85) * exp(-r * 10.0) * 0.6;
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Silk">
+    // folds of satin drifting slowly, catching the light
+    vec2 q = p * 1.2;
+    for (int i = 0; i < 5; i++) { float fi = float(i); q += 0.28 * vec2(sin(q.y * 1.6 + t * 0.12 + fi), cos(q.x * 1.3 - t * 0.1 + fi * 1.3)); }
+    float sh = 0.5 + 0.5 * sin(q.x * 2.6 + q.y * 1.8);
+    float spec = pow(sh, 14.0);
+    col = mix(pal(0.2 + 0.25 * sin(q.y * 0.4)), pal(0.62), sh * 0.45) * (0.3 + 0.5 * sh) + vec3(1.0, 0.97, 0.94) * spec * (0.22 + 0.12 * k);
+    col *= 1.0 - 0.4 * dot(p, p);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Stained Glass" data-art="1">
+    // the cover's colours set in glass, the light behind shifting slowly and catching panes on the beat
+    vec2 g = p * 5.0; vec2 i0 = floor(g), f0 = fract(g); float md = 8.0, md2 = 8.0; vec2 mc = vec2(0.0), mid = vec2(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(float(x), float(y)); vec2 h = vec2(hash(i0 + o), hash(i0 + o + 17.3));
+      h = 0.5 + 0.38 * sin(t * 0.15 + 6.2831 * h); vec2 rr = o + h - f0; float dd = dot(rr, rr);
+      if (dd < md) { md2 = md; md = dd; mc = i0 + o + h; mid = i0 + o; } else if (dd < md2) md2 = dd; }
+    float edge = sqrt(md2) - sqrt(md);
+    vec3 c = art(clamp(mc / 5.0 * 0.55 + 0.5, 0.0, 1.0));
+    // each pane's light comes from the pane itself (its cell), so it changes slowly, never frame to frame
+    float light = 0.55 + 0.35 * sin(t * 0.25 + hash(mid) * 6.2831) + 0.35 * k * step(0.7, hash(mid + 3.0));
+    col = c * light * (0.7 + 0.5 * smoothstep(0.6, 0.0, length(p - vec2(0.3 * sin(t * 0.05), 0.4))));
+    col *= smoothstep(0.03, 0.03 + px * 10.0, edge);
+    col += vec3(0.02);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Rain" data-art="1">
+    // the cover behind a rainy window: drops gather and slide, each one a little lens
+    vec2 off = vec2(0.0); float drops = 0.0;
+    for (int L = 0; L < 2; L++) { float fl = float(L); float sc = 7.0 + fl * 6.0;
+      vec2 g = vec2(p.x * sc, p.y * sc * 0.5 + t * 0.08 * (1.0 + fl)); vec2 id = floor(g); vec2 f = fract(g) - 0.5; float h = hash(id + fl * 9.0);
+      vec2 c = vec2((h - 0.5) * 0.6, (hash(id + 3.1) - 0.5) * 0.6); vec2 e = (f - c) * vec2(1.0, 2.0); float dd = length(e);
+      float m = smoothstep(0.17 + px * sc, 0.13 - px * sc, dd) * step(0.5, h); drops += m; off += e * m * 0.05; }
+    vec2 cq = screenArt(uv);
+    vec3 blur = (art(cq + vec2(.02, 0)) + art(cq - vec2(.02, 0)) + art(cq + vec2(0, .02)) + art(cq - vec2(0, .02)) + art(cq)) * 0.2;
+    vec3 sharp = art(cq - off * 3.0);
+    col = mix(blur * 0.42, sharp * 0.9 + 0.04, clamp(drops, 0.0, 1.0));
+    col *= 1.0 - 0.6 * dot(p * 0.8, p * 0.8);
+</script>
 <script>
   const $ = id => document.getElementById(id);
   const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
-  const STYLES = ["Aurora", "Pulse", "Neon", "Liquid", "Prism", "Film", "Vinyl", "Nebula"];
+  const STYLE_EL = [...document.querySelectorAll("script.style")];
+  const STYLES = STYLE_EL.map(e => e.dataset.name);
+  const NEEDS_ART = STYLE_EL.map(e => e.dataset.art === "1");
+  // Motion: how fast things move and how much the beat shows
+  const MOTION = { calm: { speed: .5, kick: .3 }, balanced: { speed: .72, kick: .55 }, lively: { speed: 1, kick: 1 } };
 
-  // ------------------------------------------------------------------ WebGL engine
-  const cv = $("gl"); const gl = cv.getContext("webgl", { antialias: false, alpha: false, preserveDrawingBuffer: false });
-  let prog = null, U = {}, artTex = null, scale = 0.5;
-  function setup() {
-    if (!gl) return;
-    const src = $("fs").textContent;
+  // ------------------------------------------------------------------ WebGL: one small program per style, built when first used
+  const cv = $("gl"); const gl = cv.getContext("webgl", { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: "high-performance" });
+  const progs = {}; let artTex = null, scale = 0.5, pendingScale = 0;
+  const LIB = $("lib").textContent;
+  function program(i) {
+    if (progs[i] !== undefined) return progs[i];
+    const src = LIB + "\nvoid main() {\n  vec2 uv = gl_FragCoord.xy / uRes; vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;\n  float px = 1.0 / uRes.y; float t = uTime * uSpeed; vec3 col = vec3(0.0); float k = kick();\n"
+      + STYLE_EL[i].textContent
+      + "\n  col *= uBright;\n  col = col / (1.0 + col * 0.35);\n  gl_FragColor = vec4(pow(max(col, 0.0), vec3(0.95)), 1.0);\n}";
     const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}"); gl.compileShader(vs);
     const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, src); gl.compileShader(fs);
-    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(fs)); return; }
-    prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) { console.error("style " + STYLES[i] + ": " + gl.getShaderInfoLog(fs)); return progs[i] = null; }
+    const pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.bindAttribLocation(pr, 0, "a"); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error("style " + STYLES[i] + ": link failed"); return progs[i] = null; }
+    const U = {};
+    ["uRes","uTime","uBeatT","uBar2","uEnergy","uValence","uSpeed","uBright","uSeed","uHasArt","uPlaying","uKickAmt","uC0","uC1","uC2","uC3","uArt"].forEach(n => U[n] = gl.getUniformLocation(pr, n));
+    return progs[i] = { pr, U };
+  }
+  function setup() {
+    if (!gl) return;
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, "a"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    ["uRes","uTime","uBeat","uBeatT","uEnergy","uValence","uSpeed","uIntro","uSeed","uHasArt","uPlaying","uStyle","uC0","uC1","uC2","uC3","uArt"].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     artTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, artTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -245,31 +386,38 @@ void main() {
   function resize() { cv.width = Math.round(innerWidth * scale); cv.height = Math.round(innerHeight * scale); if (gl) gl.viewport(0, 0, cv.width, cv.height); }
 
   // ------------------------------------------------------------------ the song's look
-  const S = { style: 0, energy: .5, valence: .5, bpm: 0, beat: 0, seed: .3, hasArt: 0, pal: [[.36,.24,.6],[.65,.42,.95],[.95,.55,.7],[.2,.12,.35]], intro: 0, introAt: 0 };
+  const S = { style: 0, energy: .5, valence: .5, bpm: 0, beat: 0, seed: .3, hasArt: 0, motion: MOTION.balanced,
+              pal: [[.2,.12,.35],[.45,.3,.75],[.75,.45,.8],[.95,.85,.95]], songAt: -1e9, outAt: 0, pending: null, live: false };
   let lastStyle = -1;
-
   function hash01(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 10000) / 10000; }
 
-  // which style fits: genre and era first, then how energetic and how bright the song measured, with a little chance per
-  // album so a long session keeps changing (and never the same style twice running)
-  function pickStyle(x) {
-    const g = (x.genre || "").toLowerCase(), y = +x.year || 0, e = x.energy === "" ? .5 : +x.energy, v = x.valence === "" ? .5 : +x.valence;
-    const s = new Array(8).fill(0);
+  // which style fits: genre and era first, then the song's measured energy and mood, with a little chance per album so
+  // a long session keeps changing (and never the same style twice running)
+  function pickStyle(x, hasArt) {
+    const g = (x.genre || "").toLowerCase(), y = +x.year || 0;
+    const e = x.energy === "" || x.energy == null ? .5 : +x.energy, v = x.valence === "" || x.valence == null ? .5 : +x.valence;
+    const n = STYLES.length, s = new Array(n).fill(0), I = name => STYLES.indexOf(name);
+    const add = (name, w) => { const i = I(name); if (i >= 0) s[i] += w; };
     const has = (...w) => w.some(k => g.includes(k));
-    if (has("electro", "house", "techno", "trance", "synth", "dance", "edm", "disco", "garage", "drum and bass", "dubstep")) { s[2] += 3; s[4] += 1; s[1] += 1; }
-    if (has("hip hop", "hip-hop", "rap", "trap", "grime", "drill")) { s[1] += 3; s[2] += .8; }
-    if (has("jazz", "soul", "funk", "blues", "motown", "gospel", "swing", "bossa")) { s[6] += 3; s[5] += 1; }
-    if (has("rock", "metal", "punk", "grunge", "indie")) { s[1] += 1.5; s[5] += 1; }
-    if (has("psychedel", "shoegaze", "dream pop", "prog")) { s[4] += 3; s[0] += 1; }
-    if (has("ambient", "classical", "folk", "acoustic", "singer", "chill", "downtempo", "piano", "new age")) { s[0] += 2; s[3] += 2; s[7] += 1.5; }
-    if (has("r&b", "rnb", "neo soul")) { s[3] += 1.5; s[6] += 1; }
-    if (y && y < 1980) { s[5] += 2.2; s[6] += 1.6; } else if (y && y < 1995) { s[5] += .8; s[2] += .6; }
-    if (e > .7) { s[1] += 1.5; s[2] += 1; s[4] += 1; } else if (e < .35) { s[0] += 1.5; s[3] += 1.5; s[7] += 1; }
-    if (v < .35) { s[3] += 1; s[7] += 1.2; } else if (v > .65) { s[4] += .7; s[0] += .7; }
-    const jitter = hash01((x.albumKey || x.album || "") + "|"), tj = hash01(x.id || x.title || "");
-    for (let i = 0; i < 8; i++) s[i] += hash01(jitter + ":" + i) * 1.4 + tj * .3 * ((i * 7) % 3);
+    if (has("electro", "house", "techno", "trance", "synth", "dance", "edm", "disco", "garage", "drum and bass", "dubstep")) { add("Neon", 3); add("Laser", 2.2); add("Tunnel", 1.6); add("Prism", .8); }
+    if (has("hip hop", "hip-hop", "rap", "trap", "grime", "drill")) { add("Pulse", 3); add("Halftone", 1.4); add("Neon", .8); }
+    if (has("jazz", "soul", "funk", "blues", "motown", "gospel", "swing", "bossa")) { add("Vinyl", 3); add("Silk", 1.6); add("Film", 1); }
+    if (has("rock", "metal", "punk", "grunge", "indie", "new wave", "post-punk")) { add("Halftone", 1.8); add("Pulse", 1.2); add("Laser", 1); add("Film", .8); }
+    if (has("psychedel", "shoegaze", "dream pop", "prog", "krautrock")) { add("Prism", 3); add("Tunnel", 1.8); add("Aurora", 1); }
+    if (has("ambient", "new age", "drone", "downtempo", "chill")) { add("Aurora", 2.2); add("Ripple", 2); add("Nebula", 1.8); add("Liquid", 1.4); }
+    if (has("classical", "choral", "baroque", "orchestral", "opera", "sacred")) { add("Stained Glass", 3); add("Aurora", 1.2); }
+    if (has("folk", "acoustic", "singer", "country", "americana")) { add("Ripple", 1.8); add("Rain", 1.4); add("Film", 1); }
+    if (has("r&b", "rnb", "neo soul", "pop", "k-pop")) { add("Bloom", 2.2); add("Silk", 1.4); add("Liquid", 1); }
+    if (has("lo-fi", "lofi", "sad", "emo", "slowcore")) { add("Rain", 2.4); add("Liquid", 1); }
+    if (y && y < 1980) { add("Film", 2.2); add("Vinyl", 1.6); } else if (y && y < 1995) { add("Halftone", 1); add("Film", .8); add("Neon", .6); }
+    if (e > .7) { add("Pulse", 1.4); add("Laser", 1.2); add("Neon", 1); add("Tunnel", .9); }
+    else if (e < .35) { add("Aurora", 1.4); add("Liquid", 1.4); add("Ripple", 1.3); add("Silk", 1); add("Nebula", .9); }
+    if (v < .35) { add("Rain", 1.3); add("Nebula", 1.1); add("Liquid", .8); } else if (v > .65) { add("Bloom", 1.2); add("Prism", .7); add("Aurora", .6); }
+    const ak = hash01((x.albumKey || x.album || "") + "|"), tk = hash01(x.id || x.title || "");
+    for (let i = 0; i < n; i++) s[i] += hash01(ak + ":" + i) * 1.4 + tk * .3 * ((i * 7) % 3);
     if (lastStyle >= 0) s[lastStyle] -= 1.6;
-    if (!S.hasArt) { s[4] -= 3; s[5] -= 3; }
+    for (let i = 0; i < n; i++) if (NEEDS_ART[i] && !hasArt) s[i] -= 9;
+    for (let i = 0; i < n; i++) if (!program(i)) s[i] -= 99;   // a style the TV couldn't build is never picked
     let best = 0; s.forEach((v, i) => { if (v > s[best]) best = i; });
     return best;
   }
@@ -291,92 +439,118 @@ void main() {
     const vivid = c => Math.max(...c.slice(0, 3)) - Math.min(...c.slice(0, 3));
     let pal = cs.filter(c => (c[3] || 1) > 15).sort((a, b) => lum(a) - lum(b)).map(sat);
     while (pal.length < 4) pal.push(pal[pal.length - 1] || [.6, .45, .95]);
-    // keep the darkest, the most colourful two and the lightest
     const mid = pal.slice(1, -1).sort((a, b) => vivid(b) - vivid(a)).slice(0, 2).sort((a, b) => lum(a) - lum(b));
     pal = [pal[0], mid[0], mid[1] || mid[0], pal[pal.length - 1]];
     if (lum(pal[0]) > .25) pal[0] = pal[0].map(v => v * .45);
-    const acc = pal.slice(1, 3).sort((a, b) => vivid(b) - vivid(a))[0];
-    const k = .82 / Math.max(.2, ...acc);
-    document.documentElement.style.setProperty("--accent", `rgb(${acc.map(v => Math.min(255, v * k * 255) | 0).join(",")})`);
     return pal;
   }
+  function accentOf(pal) {
+    const vivid = c => Math.max(...c) - Math.min(...c);
+    const acc = pal.slice(1, 3).sort((a, b) => vivid(b) - vivid(a))[0]; const k = .82 / Math.max(.2, ...acc);
+    return `rgb(${acc.map(v => Math.min(255, v * k * 255) | 0).join(",")})`;
+  }
 
+  // a new song: its look is prepared, the old one fades out (0.7 s), then the new one fades in
   function show(media) {
     if (!media) return;
     const md = media.metadata || {};
     let x = {}; try { x = typeof media.customData === "string" ? JSON.parse(media.customData) : (media.customData || {}); } catch (e) { }
     const sub = (md.subtitle || "").split(" · ");
+    x.title = md.title || ""; x.artist = x.artist || sub[0] || ""; x.album = x.album || sub[1] || "";
     const artUrl = x.art || (md.images && md.images[0] && md.images[0].url) || "";
-    x.title = md.title || "";
-    $("title").textContent = md.title || "";
-    $("artist").textContent = x.artist || sub[0] || "";
-    $("album").textContent = [x.album || sub[1] || "", x.year || ""].filter(Boolean).join(" · ");
-    $("eyebrow").textContent = x.quality ? "Now playing · " + x.quality : "Now playing";
-    $("next").innerHTML = x.next ? "<b>Up next</b>" + x.next.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "";
+    const ready = (img) => {
+      let pal = null; if (img) { try { pal = paletteFrom(img); } catch (e) { } }
+      S.pending = { x, img, pal, artUrl };
+      S.outAt = S.live ? performance.now() : performance.now() - 1e4;
+    };
+    if (artUrl) { const img = new Image(); img.crossOrigin = "anonymous"; img.onload = () => ready(img); img.onerror = () => ready(null); img.src = artUrl; }
+    else ready(null);
+  }
+
+  // the moment of the change (the screen is dark): texture, colours, style, words
+  function apply(pd, now) {
+    const x = pd.x;
+    S.hasArt = 0;
+    if (pd.img) { try { gl.bindTexture(gl.TEXTURE_2D, artTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, pd.img); S.hasArt = 1; } catch (e) { } }
+    if (pd.pal) S.pal = pd.pal;
+    document.documentElement.style.setProperty("--accent", pd.pal ? accentOf(pd.pal) : "#a78bfa");
     S.energy = x.energy === "" || x.energy == null ? .55 : +x.energy;
     S.valence = x.valence === "" || x.valence == null ? .5 : +x.valence;
     S.bpm = +x.bpm || 0; S.beat = +x.beat || 0;
-    S.seed = hash01((x.albumKey || "") + (x.id || ""));
-    S.hasArt = 0;
-    const apply = () => {
-      const forced = new URLSearchParams(location.search).get("style");
-      S.style = forced != null ? +forced : pickStyle(x); lastStyle = S.style;
-      // the layout follows the style (a record wants room to spin; a projected film wants the words low)
-      const layout = S.style === 5 || S.style === 2 ? "l-cinema" : S.style === 4 || S.style === 7 ? (S.seed > .5 ? "l-poster" : "l-split") : "l-split";
-      const st = $("stage"); st.className = "stage " + layout + (S.style === 6 ? " vinyl" : "");
-      $("styletag").textContent = STYLES[S.style];
-      $("cover").style.setProperty("--art", artUrl ? `url("${artUrl}")` : "none");
-      $("cover").style.backgroundImage = S.style === 6 ? "" : (artUrl ? `url("${artUrl}")` : "");
-      // the record turns at 33⅓, or at 45 for quick songs
-      document.documentElement.style.setProperty("--spin", (S.bpm > 128 ? 60 / 45 : 1.8) + "s");
-      st.classList.remove("enter"); void st.offsetWidth; st.classList.add("enter");
-      S.introAt = performance.now();
-      document.body.classList.remove("idle-on"); document.body.classList.add("live");
-    };
-    if (artUrl) {
-      const img = new Image(); img.crossOrigin = "anonymous";
-      img.onload = () => {
-        try { S.pal = paletteFrom(img); } catch (e) { }
-        try { gl.bindTexture(gl.TEXTURE_2D, artTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img); S.hasArt = 1; } catch (e) { }
-        apply();
-      };
-      img.onerror = apply;
-      img.src = artUrl;
-    } else apply();
+    S.seed = hash01((x.albumKey || "") + (x.id || x.title || ""));
+    S.motion = MOTION[(x.motion || "balanced").toLowerCase()] || MOTION.balanced;
+    const forced = new URLSearchParams(location.search).get("style");
+    const chosen = forced != null ? +forced : x.style ? STYLES.findIndex(n => n.toLowerCase() === String(x.style).toLowerCase()) : -1;
+    S.style = chosen >= 0 && program(chosen) ? chosen : pickStyle(x, S.hasArt);
+    lastStyle = S.style;
+    $("title").textContent = x.title;
+    $("artist").textContent = x.artist;
+    $("album").textContent = [x.album, x.year || ""].filter(Boolean).join(" · ");
+    $("eyebrow").textContent = x.quality ? "Now playing · " + x.quality : "Now playing";
+    $("next").innerHTML = x.next ? "<b>Up next</b>" + x.next.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "";
+    const name = STYLES[S.style];
+    const layout = name === "Film" || name === "Neon" || name === "Rain" ? "l-cinema"
+      : ["Prism", "Nebula", "Tunnel", "Stained Glass"].includes(name) ? (S.seed > .5 ? "l-poster" : "l-split") : "l-split";
+    const st = $("stage"); st.className = "stage " + layout + (name === "Vinyl" ? " vinyl" : "");
+    $("styletag").textContent = name;
+    $("cover").style.setProperty("--art", pd.artUrl ? `url("${pd.artUrl}")` : "none");
+    $("cover").style.backgroundImage = name === "Vinyl" ? "" : (pd.artUrl ? `url("${pd.artUrl}")` : "");
+    document.documentElement.style.setProperty("--spin", (S.bpm > 128 ? 60 / 45 : 1.8) + "s");
+    st.classList.remove("enter"); void st.offsetWidth; st.classList.add("enter");
+    // a lower drawing size, if the TV asked for one, is only ever applied here, while the screen is dark
+    if (pendingScale) { scale = pendingScale; pendingScale = 0; resize(); }
+    S.songAt = now; S.live = true;
+    document.body.classList.remove("idle-on"); document.body.classList.add("live");
   }
 
-  // ------------------------------------------------------------------ playback clock (from the receiver, smoothed)
+  // ------------------------------------------------------------------ playback clock: the receiver's position, smoothed
+  // (small corrections are eased in so the beat never jumps; a real jump — a seek — is followed at once)
   const P = { cur: 0, dur: 0, at: performance.now(), playing: false };
-  let player = null;
-  function clock() { return P.cur + (P.playing ? (performance.now() - P.at) / 1000 : 0); }
+  function clock(now) { return P.cur + (P.playing ? ((now || performance.now()) - P.at) / 1000 : 0); }
+  function sample(pos, dur, playing) {
+    const now = performance.now(), predicted = clock(now), err = pos - predicted;
+    P.cur = Math.abs(err) > .6 || !P.playing || !playing ? pos : predicted + err * .25;
+    P.at = now; P.dur = dur || P.dur; P.playing = playing;
+  }
 
-  // ------------------------------------------------------------------ frame loop, with automatic quality
-  let frames = 0, slow = 0, lastT = performance.now(), sampleStart = performance.now();
+  // ------------------------------------------------------------------ frame loop
+  let frames = 0, sampleStart = performance.now(), slowRuns = 0;
   function frame(now) {
-    requestAnimationFrame(frame);
-    const dt = now - lastT; lastT = now; frames++;
-    if (now - sampleStart > 2500) {
+    frames++;
+    // quality: two slow 3-second stretches in a row lower the drawing size from the next song (never raised again)
+    if (now - sampleStart > 3000) {
       const avg = (now - sampleStart) / frames;
-      if (avg > 26 && scale > .22) { scale *= .8; resize(); } else if (avg < 15 && scale < .55) { scale = Math.min(.55, scale * 1.15); resize(); }
+      slowRuns = avg > 28 ? slowRuns + 1 : 0;
+      if (slowRuns >= 2 && scale > .25) { pendingScale = Math.max(.25, (pendingScale || scale) * .8); slowRuns = 0; }
       frames = 0; sampleStart = now;
     }
-    if (!prog) return;
-    const tsong = clock();
-    const bpm = S.bpm > 40 ? S.bpm : 0;
-    let beatPos = bpm ? (tsong - S.beat) * bpm / 60 : now / 1000 * 1.6;
-    const beatT = beatPos - Math.floor(beatPos);
-    const intro = Math.min(1, (now - S.introAt) / 1800);
-    S.intro += (intro - S.intro) * .08;
-    const speed = (bpm ? Math.min(1.6, Math.max(.45, bpm / 118)) : .8) * (.7 + .6 * S.energy);
+    if (!gl) return;
+    // fade out → change → fade in
+    let bright;
+    if (S.pending) {
+      const o = Math.min(1, (now - S.outAt) / 700);
+      bright = S.live ? (1 - o) * (1 - o) : 0;
+      if (o >= 1 || !S.live) { const pd = S.pending; S.pending = null; apply(pd, now); bright = 0; }
+    } else {
+      const i = Math.min(1, (now - S.songAt) / 1800); bright = i * i * (3 - 2 * i);
+    }
+    const pr = program(S.style); if (!pr) return;
+    gl.useProgram(pr.pr); const U = pr.U;
+    const tsong = clock(now), bpm = S.bpm > 40 ? S.bpm : 0;
+    const beatPos = bpm ? (tsong - S.beat) * bpm / 60 : now / 1000 * 1.2;
+    // time since this song's look began (kept small: TV graphics lose precision on big numbers) plus a per-song offset
+    const t = (now - S.songAt) / 1000 + S.seed * 40;
+    const speed = (bpm ? Math.min(1.4, Math.max(.5, bpm / 118)) : .8) * (.75 + .5 * S.energy) * S.motion.speed;
     gl.uniform2f(U.uRes, cv.width, cv.height);
-    gl.uniform1f(U.uTime, now / 1000); gl.uniform1f(U.uBeat, beatPos); gl.uniform1f(U.uBeatT, beatT);
+    gl.uniform1f(U.uTime, t); gl.uniform1f(U.uBeatT, beatPos - Math.floor(beatPos)); gl.uniform1f(U.uBar2, beatPos / 2 - Math.floor(beatPos / 2));
     gl.uniform1f(U.uEnergy, S.energy); gl.uniform1f(U.uValence, S.valence); gl.uniform1f(U.uSpeed, speed);
-    gl.uniform1f(U.uIntro, .25 + .75 * S.intro); gl.uniform1f(U.uSeed, S.seed); gl.uniform1f(U.uHasArt, S.hasArt);
-    gl.uniform1f(U.uPlaying, P.playing ? 1 : .15); gl.uniform1i(U.uStyle, S.style);
+    gl.uniform1f(U.uBright, bright); gl.uniform1f(U.uSeed, S.seed); gl.uniform1f(U.uHasArt, S.hasArt);
+    gl.uniform1f(U.uPlaying, P.playing ? 1 : .15); gl.uniform1f(U.uKickAmt, S.motion.kick);
     gl.uniform3fv(U.uC0, S.pal[0]); gl.uniform3fv(U.uC1, S.pal[1]); gl.uniform3fv(U.uC2, S.pal[2]); gl.uniform3fv(U.uC3, S.pal[3]);
-    gl.uniform1i(U.uArt, 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, artTex); gl.uniform1i(U.uArt, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
+  function loop(now) { requestAnimationFrame(loop); frame(now); }
 
   function tick() {
     const cur = clock(), dur = P.dur;
@@ -386,30 +560,29 @@ void main() {
     const d = new Date(); $("clock").textContent = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
   }
 
-  addEventListener("resize", resize);
   setup();
-  requestAnimationFrame(frame);
+  if (!window.__qa) requestAnimationFrame(loop);
   setInterval(tick, 500);
 
   // ------------------------------------------------------------------ Cast receiver
   if (window.cast && cast.framework) {
     const context = cast.framework.CastReceiverContext.getInstance();
-    player = context.getPlayerManager();
+    const player = context.getPlayerManager();
     player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, req => { show(req.media); return req; });
     const E = cast.framework.events.EventType;
-    const sync = () => { try { P.cur = player.getCurrentTimeSec() || 0; P.dur = player.getDurationSec() || P.dur; P.at = performance.now(); } catch (e) { } };
+    const read = playing => { try { sample(player.getCurrentTimeSec() || 0, player.getDurationSec() || 0, playing); } catch (e) { } };
     const set = s => { document.body.classList.toggle("paused", s === "paused"); $("state").textContent = s === "paused" ? "Paused" : ""; };
-    player.addEventListener(E.PLAYING, () => { sync(); P.playing = true; set("playing"); });
-    player.addEventListener(E.PAUSE, () => { sync(); P.playing = false; set("paused"); });
-    player.addEventListener(E.SEEKED, sync);
-    player.addEventListener(E.ENDED, () => { P.playing = false; });
-    setInterval(sync, 1000);
+    player.addEventListener(E.PLAYING, () => { read(true); set("playing"); });
+    player.addEventListener(E.PAUSE, () => { read(false); set("paused"); });
+    player.addEventListener(E.SEEKED, () => { P.playing = false; read(true); });
+    player.addEventListener(E.ENDED, () => { read(false); });
+    setInterval(() => read(P.playing), 1000);
     const options = new cast.framework.CastReceiverOptions();
     options.disableIdleTimeout = true; options.maxInactivity = 3600;
     context.start(options);
   }
-  // preview hook (used to check the design off the TV)
-  window.__crate = { show, P, S };
+  // hooks for checking the design off the TV
+  window.__crate = { show, frame, sample, P, S, STYLES, program, cv, gl };
 </script>
 </body>
 </html>
