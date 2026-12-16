@@ -5,61 +5,102 @@
 <title>Crateworthy</title>
 <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 <style>
-  :root { --accent: #a78bfa; --ink: #f4f1fb; --ink2: rgba(244,241,251,.68); --ink3: rgba(244,241,251,.42); }
+  :root { --accent: #a78bfa; --ink: #f6f3fc; --ink2: rgba(246,243,252,.72); --ink3: rgba(246,243,252,.45); --spin: 1.8s; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 100%; height: 100%; background: #07060b; color: var(--ink); overflow: hidden;
+  html, body { width: 100%; height: 100%; background: #050409; color: var(--ink); overflow: hidden;
     font-family: "Google Sans", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
   cast-media-player { display: none; }
 
-  /* backdrop: the cover, huge and blurred, under a dark wash tinted with the cover's colour */
-  .bg { position: fixed; inset: -8%; background-size: cover; background-position: center; filter: blur(70px) saturate(1.4) brightness(.55);
-    transform: scale(1.1); transition: opacity 1.2s ease; animation: drift 60s ease-in-out infinite alternate; }
-  @keyframes drift { from { transform: scale(1.1) translate(-1.5%, -1%); } to { transform: scale(1.18) translate(1.5%, 1%); } }
-  .wash { position: fixed; inset: 0; background:
-    radial-gradient(ellipse at 20% 30%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%),
-    linear-gradient(180deg, rgba(7,6,11,.25) 0%, rgba(7,6,11,.55) 55%, rgba(7,6,11,.92) 100%); transition: background 1.2s ease; }
+  /* the generative backdrop (WebGL), drawn at a reduced size and scaled up: it's all soft light, so nothing is lost */
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.6s ease; }
+  body.live #gl { opacity: 1; }
+  .shade { position: fixed; inset: 0; pointer-events: none;
+    background: linear-gradient(90deg, rgba(5,4,9,.0) 0%, rgba(5,4,9,.0) 40%, rgba(5,4,9,.38) 100%),
+                linear-gradient(180deg, rgba(5,4,9,.0) 55%, rgba(5,4,9,.55) 100%); }
 
-  /* everything inside the TV-safe area (5 % from each edge) */
-  .stage { position: fixed; inset: 5vh 5vw; display: grid; grid-template-columns: auto 1fr; gap: 5vw; align-items: center; }
-  .cover { width: 62vh; height: 62vh; border-radius: 1.6vh; background: #1a1724 center/cover; box-shadow: 0 4vh 9vh rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06);
-    transition: transform .8s cubic-bezier(.2,.8,.2,1), opacity .6s ease; }
-  .playing .cover { transform: scale(1); } .paused .cover { transform: scale(.96); opacity: .8; }
-  .info { min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; }
-  .eyebrow { font-size: 2.1vh; letter-spacing: .32em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
-  .title { font-size: 7.2vh; line-height: 1.05; font-weight: 700; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .artist { font-size: 4vh; color: var(--ink); opacity: .92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .album { font-size: 2.8vh; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bar { margin-top: 3.5vh; height: .7vh; border-radius: .7vh; background: rgba(255,255,255,.14); overflow: hidden; }
-  .fill { height: 100%; width: 0; background: var(--accent); border-radius: .7vh; transition: width .9s linear; box-shadow: 0 0 2vh var(--accent); }
-  .times { display: flex; justify-content: space-between; font-size: 2.2vh; color: var(--ink3); font-variant-numeric: tabular-nums; }
-  .next { margin-top: 3vh; font-size: 2.4vh; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .next b { color: var(--ink3); font-weight: 500; letter-spacing: .2em; text-transform: uppercase; font-size: 1.8vh; margin-right: 1.2vw; }
-  .state { position: fixed; left: 5vw; bottom: 5vh; width: 62vh; text-align: center; font-size: 2.2vh; color: var(--ink2); letter-spacing: .25em; text-transform: uppercase; opacity: 0; transition: opacity .4s; }
-  .paused .state, .buffering .state { opacity: 1; }
+  /* ---- layouts (picked per song): split (cover left), poster (cover centred, words below), cinema (words low, cover small) */
+  .stage { position: fixed; inset: 6vh 5.5vw; }
+  .cover-wrap { position: absolute; transition: all 1.2s cubic-bezier(.2,.8,.2,1); }
+  .cover { width: 100%; height: 100%; border-radius: 1.4vh; background: #15121d center/cover; box-shadow: 0 5vh 10vh rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.07);
+    animation: float 9s ease-in-out infinite alternate; }
+  @keyframes float { from { transform: translateY(-0.6vh) rotate(-.25deg); } to { transform: translateY(0.6vh) rotate(.25deg); } }
+  .info { position: absolute; display: flex; flex-direction: column; gap: 1.5vh; transition: all 1.2s cubic-bezier(.2,.8,.2,1); }
 
-  .brand { position: fixed; right: 5vw; bottom: 5vh; display: flex; align-items: center; gap: 1vw; font-size: 2.4vh; color: var(--ink3); font-weight: 600; letter-spacing: .02em; }
-  .brand i { width: 2.6vh; height: 2.6vh; border-radius: 50%; border: .45vh solid var(--ink3); position: relative; }
+  .l-split .cover-wrap { left: 0; top: 50%; width: 60vh; height: 60vh; transform: translateY(-50%); }
+  .l-split .info { left: calc(60vh + 5vw); right: 0; top: 50%; transform: translateY(-50%); }
+  .l-poster .cover-wrap { left: 50%; top: 2vh; width: 52vh; height: 52vh; transform: translateX(-50%); }
+  .l-poster .info { left: 8vw; right: 8vw; bottom: 0; align-items: center; text-align: center; }
+  .l-poster .title { font-size: 6.2vh; -webkit-line-clamp: 1; }
+  .l-poster .bar, .l-poster .times { width: 60vw; }
+  .l-cinema .cover-wrap { right: 0; top: 8vh; width: 26vh; height: 26vh; }
+  .l-cinema .info { left: 0; right: 30vw; bottom: 0; }
+  .l-cinema .title { font-size: 9.5vh; }
+
+  /* vinyl: the cover becomes a spinning record (33⅓ rpm), its label the artwork */
+  .vinyl .cover { border-radius: 50%; animation: spin var(--spin) linear infinite;
+    background-image: radial-gradient(circle, #0b0a0e 0 3.2%, transparent 3.3%),
+      radial-gradient(circle, transparent 0 34%, rgba(0,0,0,0) 34%),
+      var(--art);
+    background-size: cover; }
+  .vinyl .cover::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
+    background: radial-gradient(circle, transparent 0 33%, #0d0c10 33.4% 100%); }
+  .vinyl .cover::after { content: ""; position: absolute; inset: 0; border-radius: 50%; mix-blend-mode: screen;
+    background: repeating-radial-gradient(circle, rgba(255,255,255,.035) 0 .25%, transparent .25% .6%),
+      conic-gradient(from 20deg, transparent 0 10%, rgba(255,255,255,.12) 14%, transparent 20% 60%, rgba(255,255,255,.08) 64%, transparent 70%);
+    -webkit-mask: radial-gradient(circle, transparent 0 34%, #000 34.5%); }
+  .vinyl .cover { position: relative; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .eyebrow { font-size: 2vh; letter-spacing: .34em; text-transform: uppercase; color: var(--accent); font-weight: 600; text-shadow: 0 0 2vh color-mix(in srgb, var(--accent) 50%, transparent); }
+  .title { font-size: 7.4vh; line-height: 1.04; font-weight: 700; letter-spacing: -.015em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 .4vh 3vh rgba(0,0,0,.45); }
+  .artist { font-size: 4vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 .3vh 2vh rgba(0,0,0,.4); }
+  .album { font-size: 2.7vh; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { margin-top: 3vh; height: .6vh; border-radius: .6vh; background: rgba(255,255,255,.16); overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--accent); border-radius: .6vh; box-shadow: 0 0 2.4vh var(--accent); }
+  .times { display: flex; justify-content: space-between; font-size: 2.1vh; color: var(--ink3); font-variant-numeric: tabular-nums; }
+
+  /* words arrive one after another for each new song */
+  .info > * { opacity: 0; transform: translateY(2.2vh); }
+  .enter .info > * { animation: rise 1.1s cubic-bezier(.2,.8,.2,1) forwards; }
+  .enter .info > :nth-child(2) { animation-delay: .12s } .enter .info > :nth-child(3) { animation-delay: .24s }
+  .enter .info > :nth-child(4) { animation-delay: .36s } .enter .info > :nth-child(n+5) { animation-delay: .5s }
+  @keyframes rise { to { opacity: 1; transform: none; } }
+  .enter .cover-wrap { animation: coverIn 1.4s cubic-bezier(.2,.8,.2,1); }
+  @keyframes coverIn { from { opacity: 0; filter: blur(2vh); } }
+
+  /* "up next" slides in for the last 25 seconds */
+  .next { position: fixed; right: 5.5vw; bottom: 6vh; max-width: 40vw; padding: 1.6vh 2vw; border-radius: 1.4vh; background: rgba(10,8,16,.55);
+    backdrop-filter: blur(2vh); border: 1px solid rgba(255,255,255,.08); font-size: 2.3vh; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transform: translateX(calc(100% + 10vw)); transition: transform 1s cubic-bezier(.2,.8,.2,1); }
+  .next:empty { display: none; }
+  .next b { display: block; color: var(--accent); font-weight: 600; letter-spacing: .25em; text-transform: uppercase; font-size: 1.6vh; margin-bottom: .6vh; }
+  body.ending .next { transform: none; }
+  .state { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); font-size: 2.4vh; letter-spacing: .4em; text-transform: uppercase; color: var(--ink2);
+    padding: 1.4vh 3vw; border-radius: 4vh; background: rgba(10,8,16,.5); backdrop-filter: blur(1.5vh); opacity: 0; transition: opacity .4s; }
+  .paused .state { opacity: 1; }
+  .paused .vinyl .cover { animation-play-state: paused; }
+  .brand { position: fixed; left: 5.5vw; top: 5vh; display: flex; align-items: center; gap: .9vw; font-size: 2.2vh; color: var(--ink3); font-weight: 600; letter-spacing: .02em; }
+  .brand i { width: 2.4vh; height: 2.4vh; border-radius: 50%; border: .42vh solid var(--ink3); position: relative; }
   .brand i::after { content: ""; position: absolute; inset: 30%; border-radius: 50%; background: var(--accent); }
-  .clock { position: fixed; right: 5vw; top: 5vh; font-size: 2.6vh; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .clock { position: fixed; right: 5.5vw; top: 5vh; font-size: 2.5vh; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .l-cinema ~ .clock, .l-cinema ~ .brand { opacity: .8; }
+  .styletag { position: fixed; left: 5.5vw; bottom: 5vh; font-size: 1.6vh; letter-spacing: .3em; text-transform: uppercase; color: var(--ink3); opacity: .7; }
+  .l-cinema ~ .styletag { display: none; }
 
-  /* the idle screen, before the first song */
+  /* idle screen */
   .idle { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5vh; transition: opacity 1s ease; }
   .idle .mark { width: 16vh; height: 16vh; border-radius: 50%; border: 2vh solid var(--ink); position: relative; animation: spin 8s linear infinite; }
   .idle .mark::after { content: ""; position: absolute; inset: 32%; border-radius: 50%; background: var(--accent); }
-  .idle .mark::before { content: ""; position: absolute; right: -2vh; top: 50%; width: 4vh; height: 2.4vh; background: #07060b; transform: translateY(-50%); }
-  .idle h1 { font-size: 6vh; font-weight: 700; letter-spacing: -.01em; }
-  .idle p { font-size: 2.6vh; color: var(--ink2); }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  body:not(.idle-on) .idle, body.idle-on .stage, body.idle-on .state, body.idle-on .brand { opacity: 0; pointer-events: none; }
-  .stage, .brand { transition: opacity .8s ease; }
+  .idle h1 { font-size: 6vh; font-weight: 700; } .idle p { font-size: 2.6vh; color: var(--ink2); }
+  body:not(.idle-on) .idle { opacity: 0; } body.idle-on .stage, body.idle-on .brand, body.idle-on .styletag, body.idle-on .next { opacity: 0; }
 </style>
 </head>
 <body class="idle-on">
-  <div class="bg" id="bg"></div>
-  <div class="wash"></div>
+  <canvas id="gl"></canvas>
+  <div class="shade"></div>
   <div class="idle"><div class="mark"></div><h1>Crateworthy</h1><p>Ready when you are</p></div>
-  <div class="stage">
-    <div class="cover" id="cover"></div>
+  <div class="stage l-split" id="stage">
+    <div class="cover-wrap"><div class="cover" id="cover"></div></div>
     <div class="info">
       <div class="eyebrow" id="eyebrow">Now playing</div>
       <div class="title" id="title"></div>
@@ -67,78 +108,308 @@
       <div class="album" id="album"></div>
       <div class="bar"><div class="fill" id="fill"></div></div>
       <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
-      <div class="next" id="next"></div>
     </div>
   </div>
-  <div class="state" id="state">Paused</div>
   <div class="brand"><i></i>crateworthy</div>
   <div class="clock" id="clock"></div>
+  <div class="styletag" id="styletag"></div>
+  <div class="next" id="next"></div>
+  <div class="state" id="state">Paused</div>
   <cast-media-player></cast-media-player>
+
+<script id="fs" type="x-shader/x-fragment">
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 uRes; uniform float uTime, uBeat, uBeatT, uEnergy, uValence, uSpeed, uIntro, uSeed, uHasArt, uPlaying;
+uniform int uStyle; uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D uArt;
+
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32 + uSeed); return fract(p.x * p.y); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float v = 0.0, a = 0.5; mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 5; i++) { v += a * noise(p); p = r * p * 2.02 + 3.1; a *= 0.5; } return v; }
+vec3 pal(float t) { t = fract(t); return t < 0.333 ? mix(uC0, uC1, t * 3.0) : t < 0.666 ? mix(uC1, uC2, t * 3.0 - 1.0) : mix(uC2, uC3, t * 3.0 - 2.0); }
+vec3 art(vec2 uv) { return uHasArt > 0.5 ? texture2D(uArt, clamp(uv, 0.002, 0.998)).rgb : pal(uv.x * 0.5 + uv.y * 0.5); }
+// a soft kick on each beat: 1 at the beat, fading over it
+float kick() { return exp(-uBeatT * 7.0) * (0.35 + 0.65 * uEnergy) * uPlaying; }
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes; vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  float t = uTime * uSpeed; vec3 col = vec3(0.0); float k = kick();
+
+  if (uStyle == 0) {            // AURORA: slow domain-warped light, the cover's colours
+    vec2 q = vec2(fbm(p * 0.8 + t * 0.04), fbm(p * 0.8 - t * 0.03 + 5.2));
+    vec2 r = vec2(fbm(p * 1.0 + 2.2 * q + t * 0.05 + 1.7), fbm(p * 1.0 + 2.2 * q - t * 0.045 + 9.2));
+    float f = smoothstep(0.15, 0.85, fbm(p * 0.9 + 1.8 * r));
+    // curtains of light that sway slowly, lit from the cover's palette
+    float curtain = pow(0.5 + 0.5 * sin(p.x * 3.0 + r.y * 5.0 + t * 0.12), 3.0) * smoothstep(-0.6, 0.5, p.y + 0.3 * q.x);
+    col = mix(uC0 * 0.35, pal(f * 0.8 + 0.15 + t * 0.008), 0.25 + 0.6 * f);
+    col += pal(0.45 + r.x * 0.4) * curtain * (0.35 + 0.25 * k);
+    col *= 1.0 - 0.55 * dot(p * 0.8, p * 0.8);
+  } else if (uStyle == 1) {     // PULSE: rings thrown out on every beat, bloom on the kick
+    vec2 c = p - vec2(-0.42, 0.0); float d = length(c); float a = atan(c.y, c.x);
+    float rings = 0.0;
+    for (int i = 0; i < 4; i++) { float age = uBeatT + float(i); float rad = age * 0.55; float w = 0.012 + age * 0.02;
+      rings += exp(-abs(d - rad) / w) * exp(-age * 0.9); }
+    float wob = fbm(vec2(a * 2.0, d * 3.0 - t * 0.6)) ;
+    col = pal(d * 0.6 - t * 0.04 + wob * 0.3) * (0.22 + 0.55 * wob);
+    col += pal(0.15 + d * 0.3) * rings * (1.3 + uEnergy);
+    col += pal(0.6) * exp(-d * 3.5) * k * 1.6;
+  } else if (uStyle == 2) {     // NEON: a synthwave horizon, the grid running at the tempo
+    float hz = -0.06; vec3 sky = mix(uC3 * 0.25, uC1 * 0.9, smoothstep(0.6, hz, p.y));
+    vec2 sc = p - vec2(0.25, 0.16); float sun = smoothstep(0.26, 0.25, length(sc));
+    float stripes = step(0.5, fract((p.y - 0.02) * 26.0 - t * 0.4)) + step(0.12, p.y);
+    col = sky + pal(0.2 + p.y) * sun * min(stripes, 1.0) * 1.2 + pal(0.25) * exp(-length(sc) * 4.0) * (0.6 + k);
+  } else if (uStyle == 3) {     // LIQUID: slow blobs of colour melting into each other
+    float v = 0.0; vec3 acc = vec3(0.0);
+    for (int i = 0; i < 6; i++) { float fi = float(i); vec2 c = 0.55 * vec2(sin(t * 0.13 * (1.0 + fi * 0.21) + fi * 1.7), cos(t * 0.11 * (1.0 + fi * 0.17) + fi * 2.3));
+      c.x *= uRes.x / uRes.y * 0.8; float m = 0.13 / (dot(p - c, p - c) + 0.035); v += m; acc += pal(fi / 6.0 + 0.25) * m; }
+    vec3 blobs = acc / v;
+    float edge = smoothstep(1.1, 3.6, v);
+    col = mix(mix(uC0 * 0.35, uC1 * 0.45, uv.y), blobs * 1.25, edge) * (0.9 + 0.2 * k);
+    col += blobs * pow(edge, 4.0) * 0.25;
+    col += pal(0.7) * smoothstep(5.0, 9.0, v) * 0.25;
+    col += 0.05 * fbm(p * 3.0 + t * 0.1);
+  } else if (uStyle == 4) {     // PRISM: a kaleidoscope cut from the cover itself
+    vec2 c = p; float r = length(c); float a = atan(c.y, c.x) + t * 0.05;
+    float seg = 3.14159 / (5.0 + floor(uSeed * 4.0)); a = mod(a, 2.0 * seg); a = abs(a - seg);
+    float z = 0.95 + 0.3 * sin(t * 0.06) - k * 0.08;
+    vec2 q = vec2(cos(a), sin(a)) * r * z + 0.5 + 0.12 * vec2(sin(t * 0.05), cos(t * 0.04));
+    // a second, counter-turning layer folded in: the facets of a slowly turning prism
+    float a2 = atan(c.y, c.x) - t * 0.035; a2 = mod(a2, 2.0 * seg); a2 = abs(a2 - seg);
+    vec2 q2 = vec2(cos(a2), sin(a2)) * r * (z * 1.7) + 0.5;
+    vec3 c1 = art(abs(fract(q * 0.5) * 2.0 - 1.0)), c2 = art(abs(fract(q2 * 0.5) * 2.0 - 1.0));
+    col = mix(c1, c2, 0.35 + 0.15 * sin(t * 0.1)) * (0.85 + 0.5 * k);
+    col *= smoothstep(1.35, 0.15, r) * 0.95;
+  } else if (uStyle == 5) {     // FILM: the cover projected warm, with grain, gate weave and light leaks
+    vec2 q = uv; q.y += 0.002 * sin(uTime * 13.0); q = (q - 0.5) * vec2(uRes.x / uRes.y, 1.0) * 0.62 + 0.5;
+    vec3 a = art(q) * 0.55 + art(q + 0.01) * 0.25 + art(q - 0.012) * 0.2;
+    a = mix(a, vec3(dot(a, vec3(0.3, 0.59, 0.11))), 0.25) * vec3(1.08, 0.97, 0.82);
+    float leak = smoothstep(0.9, 0.0, length(p - vec2(0.9 * sin(t * 0.09), 0.5 * cos(t * 0.07))));
+    col = a * 0.62 + vec3(1.0, 0.55, 0.25) * leak * 0.28;
+    col += (hash(gl_FragCoord.xy + floor(uTime * 24.0)) - 0.5) * 0.09;
+    col *= 1.0 - 0.75 * dot(p * 0.9, p * 0.9);
+  } else if (uStyle == 6) {     // VINYL ROOM: warm low light with drifting dust, the record does the moving
+    col = mix(uC0 * 0.18, uC2 * 0.35, smoothstep(-0.6, 0.8, p.x + 0.3 * fbm(p * 2.0 + t * 0.03)));
+    col += pal(0.4) * exp(-length(p - vec2(-0.45, 0.0)) * 2.2) * (0.25 + 0.2 * k);
+    for (int i = 0; i < 3; i++) { vec2 g = p * (14.0 + float(i) * 9.0) + vec2(t * 0.15, -t * 0.25 * (1.0 + float(i)));
+      vec2 id = floor(g); float h = hash(id); vec2 f = fract(g) - 0.5 - (vec2(hash(id + 1.3), hash(id + 7.1)) - 0.5) * 0.6;
+      col += vec3(1.0, 0.9, 0.75) * step(0.93, h) * smoothstep(0.08, 0.0, length(f)) * 0.35; }
+  } else {                      // NEBULA: flying through stars and coloured gas, faster with more energy
+    vec2 q = p; float spd = 0.15 + 0.6 * uEnergy;
+    float neb = fbm(q * 1.6 + vec2(t * 0.03, 0.0)) * fbm(q * 2.7 - t * 0.02 + 4.0);
+    col = pal(neb * 1.6 + 0.2) * neb * 1.7;
+    for (int i = 0; i < 4; i++) { float depth = fract(float(i) * 0.25 + t * spd * 0.1); float s = mix(18.0, 1.5, depth);
+      vec2 g = q * s + float(i) * 7.3; vec2 id = floor(g); vec2 f = fract(g) - 0.5; float h = hash(id);
+      col += vec3(0.9, 0.92, 1.0) * step(0.86, h) * smoothstep(0.06 * depth + 0.01, 0.0, length(f)) * depth * (1.3 + k); }
+  }
+  // NEON's grid floor, running towards you at the tempo
+  if (uStyle == 2 && p.y < -0.06) { float z = 0.35 / (-0.06 - p.y + 0.001); vec2 g = vec2(p.x * z, z + t * 1.6);
+    vec2 d = abs(fract(g) - 0.5); float line = max(smoothstep(0.47, 0.5, d.x), smoothstep(0.45, 0.5, d.y));
+    col = mix(uC3 * 0.08, pal(0.3) * (1.2 + k), line * smoothstep(8.0, 0.5, z)) + col * 0.15; }
+
+  col *= uIntro;
+  col = col / (1.0 + col * 0.35);                 // gentle highlight roll-off
+  col = pow(max(col, 0.0), vec3(0.95));
+  gl_FragColor = vec4(col, 1.0);
+}
+</script>
 
 <script>
   const $ = id => document.getElementById(id);
-  const context = cast.framework.CastReceiverContext.getInstance();
-  const player = context.getPlayerManager();
   const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+  const STYLES = ["Aurora", "Pulse", "Neon", "Liquid", "Prism", "Film", "Vinyl", "Nebula"];
 
-  // the cover's average bright colour becomes the accent (falls back to Crateworthy violet)
-  function accentFrom(url) {
-    const img = new Image(); img.crossOrigin = "anonymous";
-    img.onload = () => {
-      try {
-        const c = document.createElement("canvas"); c.width = c.height = 24;
-        const g = c.getContext("2d"); g.drawImage(img, 0, 0, 24, 24);
-        const d = g.getImageData(0, 0, 24, 24).data; let r = 0, gr = 0, b = 0, n = 0;
-        for (let i = 0; i < d.length; i += 4) {
-          const mx = Math.max(d[i], d[i+1], d[i+2]), mn = Math.min(d[i], d[i+1], d[i+2]);
-          if (mx < 60 || mx - mn < 25) continue; r += d[i]; gr += d[i+1]; b += d[i+2]; n++;
-        }
-        if (n < 8) return;
-        r /= n; gr /= n; b /= n; const k = 210 / Math.max(r, gr, b);
-        document.documentElement.style.setProperty("--accent", `rgb(${Math.min(255, r*k)|0},${Math.min(255, gr*k)|0},${Math.min(255, b*k)|0})`);
-      } catch (e) { }
-    };
-    img.src = url;
+  // ------------------------------------------------------------------ WebGL engine
+  const cv = $("gl"); const gl = cv.getContext("webgl", { antialias: false, alpha: false, preserveDrawingBuffer: false });
+  let prog = null, U = {}, artTex = null, scale = 0.5;
+  function setup() {
+    if (!gl) return;
+    const src = $("fs").textContent;
+    const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}"); gl.compileShader(vs);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, src); gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(fs)); return; }
+    prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "a"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    ["uRes","uTime","uBeat","uBeatT","uEnergy","uValence","uSpeed","uIntro","uSeed","uHasArt","uPlaying","uStyle","uC0","uC1","uC2","uC3","uArt"].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+    artTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, artTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([40, 30, 60]));
+    resize();
+  }
+  function resize() { cv.width = Math.round(innerWidth * scale); cv.height = Math.round(innerHeight * scale); if (gl) gl.viewport(0, 0, cv.width, cv.height); }
+
+  // ------------------------------------------------------------------ the song's look
+  const S = { style: 0, energy: .5, valence: .5, bpm: 0, beat: 0, seed: .3, hasArt: 0, pal: [[.36,.24,.6],[.65,.42,.95],[.95,.55,.7],[.2,.12,.35]], intro: 0, introAt: 0 };
+  let lastStyle = -1;
+
+  function hash01(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 10000) / 10000; }
+
+  // which style fits: genre and era first, then how energetic and how bright the song measured, with a little chance per
+  // album so a long session keeps changing (and never the same style twice running)
+  function pickStyle(x) {
+    const g = (x.genre || "").toLowerCase(), y = +x.year || 0, e = x.energy === "" ? .5 : +x.energy, v = x.valence === "" ? .5 : +x.valence;
+    const s = new Array(8).fill(0);
+    const has = (...w) => w.some(k => g.includes(k));
+    if (has("electro", "house", "techno", "trance", "synth", "dance", "edm", "disco", "garage", "drum and bass", "dubstep")) { s[2] += 3; s[4] += 1; s[1] += 1; }
+    if (has("hip hop", "hip-hop", "rap", "trap", "grime", "drill")) { s[1] += 3; s[2] += .8; }
+    if (has("jazz", "soul", "funk", "blues", "motown", "gospel", "swing", "bossa")) { s[6] += 3; s[5] += 1; }
+    if (has("rock", "metal", "punk", "grunge", "indie")) { s[1] += 1.5; s[5] += 1; }
+    if (has("psychedel", "shoegaze", "dream pop", "prog")) { s[4] += 3; s[0] += 1; }
+    if (has("ambient", "classical", "folk", "acoustic", "singer", "chill", "downtempo", "piano", "new age")) { s[0] += 2; s[3] += 2; s[7] += 1.5; }
+    if (has("r&b", "rnb", "neo soul")) { s[3] += 1.5; s[6] += 1; }
+    if (y && y < 1980) { s[5] += 2.2; s[6] += 1.6; } else if (y && y < 1995) { s[5] += .8; s[2] += .6; }
+    if (e > .7) { s[1] += 1.5; s[2] += 1; s[4] += 1; } else if (e < .35) { s[0] += 1.5; s[3] += 1.5; s[7] += 1; }
+    if (v < .35) { s[3] += 1; s[7] += 1.2; } else if (v > .65) { s[4] += .7; s[0] += .7; }
+    const jitter = hash01((x.albumKey || x.album || "") + "|"), tj = hash01(x.id || x.title || "");
+    for (let i = 0; i < 8; i++) s[i] += hash01(jitter + ":" + i) * 1.4 + tj * .3 * ((i * 7) % 3);
+    if (lastStyle >= 0) s[lastStyle] -= 1.6;
+    if (!S.hasArt) { s[4] -= 3; s[5] -= 3; }
+    let best = 0; s.forEach((v, i) => { if (v > s[best]) best = i; });
+    return best;
+  }
+
+  // the cover's colours: a small k-means over its pixels, ordered dark → light, made a little richer
+  function paletteFrom(img) {
+    const c = document.createElement("canvas"); c.width = c.height = 40; const g = c.getContext("2d"); g.drawImage(img, 0, 0, 40, 40);
+    const d = g.getImageData(0, 0, 40, 40).data, px = [];
+    for (let i = 0; i < d.length; i += 4) px.push([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
+    let cs = [px[0], px[400], px[800], px[1200], px[1599]].map(p => p.slice());
+    for (let it = 0; it < 8; it++) {
+      const sum = cs.map(() => [0, 0, 0, 0]);
+      for (const p of px) { let bi = 0, bd = 9; cs.forEach((c, j) => { const dd = (p[0]-c[0])**2 + (p[1]-c[1])**2 + (p[2]-c[2])**2; if (dd < bd) { bd = dd; bi = j; } });
+        const sm = sum[bi]; sm[0] += p[0]; sm[1] += p[1]; sm[2] += p[2]; sm[3]++; }
+      cs = sum.map((s, j) => s[3] ? [s[0] / s[3], s[1] / s[3], s[2] / s[3], s[3]] : cs[j]);
+    }
+    const sat = c => { const m = (c[0] + c[1] + c[2]) / 3; return c.slice(0, 3).map(v => Math.min(1, Math.max(0, m + (v - m) * 1.35))); };
+    const lum = c => .3 * c[0] + .59 * c[1] + .11 * c[2];
+    const vivid = c => Math.max(...c.slice(0, 3)) - Math.min(...c.slice(0, 3));
+    let pal = cs.filter(c => (c[3] || 1) > 15).sort((a, b) => lum(a) - lum(b)).map(sat);
+    while (pal.length < 4) pal.push(pal[pal.length - 1] || [.6, .45, .95]);
+    // keep the darkest, the most colourful two and the lightest
+    const mid = pal.slice(1, -1).sort((a, b) => vivid(b) - vivid(a)).slice(0, 2).sort((a, b) => lum(a) - lum(b));
+    pal = [pal[0], mid[0], mid[1] || mid[0], pal[pal.length - 1]];
+    if (lum(pal[0]) > .25) pal[0] = pal[0].map(v => v * .45);
+    const acc = pal.slice(1, 3).sort((a, b) => vivid(b) - vivid(a))[0];
+    const k = .82 / Math.max(.2, ...acc);
+    document.documentElement.style.setProperty("--accent", `rgb(${acc.map(v => Math.min(255, v * k * 255) | 0).join(",")})`);
+    return pal;
   }
 
   function show(media) {
     if (!media) return;
     const md = media.metadata || {};
-    let extra = {};
-    try { extra = typeof media.customData === "string" ? JSON.parse(media.customData) : (media.customData || {}); } catch (e) { }
+    let x = {}; try { x = typeof media.customData === "string" ? JSON.parse(media.customData) : (media.customData || {}); } catch (e) { }
     const sub = (md.subtitle || "").split(" · ");
-    const art = (md.images && md.images[0] && md.images[0].url) || "";
+    const artUrl = x.art || (md.images && md.images[0] && md.images[0].url) || "";
+    x.title = md.title || "";
     $("title").textContent = md.title || "";
-    $("artist").textContent = extra.artist || md.artist || sub[0] || "";
-    $("album").textContent = [extra.album || md.albumName || sub[1] || "", extra.year || ""].filter(Boolean).join(" · ");
-    $("eyebrow").textContent = extra.quality ? "Now playing · " + extra.quality : "Now playing";
-    $("next").innerHTML = extra.next ? "<b>Up next</b>" + extra.next.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "";
-    $("cover").style.backgroundImage = art ? `url("${art}")` : "";
-    $("bg").style.backgroundImage = art ? `url("${art}")` : "";
-    document.documentElement.style.setProperty("--accent", "#a78bfa");
-    if (art) accentFrom(art);
-    document.body.classList.remove("idle-on");
+    $("artist").textContent = x.artist || sub[0] || "";
+    $("album").textContent = [x.album || sub[1] || "", x.year || ""].filter(Boolean).join(" · ");
+    $("eyebrow").textContent = x.quality ? "Now playing · " + x.quality : "Now playing";
+    $("next").innerHTML = x.next ? "<b>Up next</b>" + x.next.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "";
+    S.energy = x.energy === "" || x.energy == null ? .55 : +x.energy;
+    S.valence = x.valence === "" || x.valence == null ? .5 : +x.valence;
+    S.bpm = +x.bpm || 0; S.beat = +x.beat || 0;
+    S.seed = hash01((x.albumKey || "") + (x.id || ""));
+    S.hasArt = 0;
+    const apply = () => {
+      const forced = new URLSearchParams(location.search).get("style");
+      S.style = forced != null ? +forced : pickStyle(x); lastStyle = S.style;
+      // the layout follows the style (a record wants room to spin; a projected film wants the words low)
+      const layout = S.style === 5 || S.style === 2 ? "l-cinema" : S.style === 4 || S.style === 7 ? (S.seed > .5 ? "l-poster" : "l-split") : "l-split";
+      const st = $("stage"); st.className = "stage " + layout + (S.style === 6 ? " vinyl" : "");
+      $("styletag").textContent = STYLES[S.style];
+      $("cover").style.setProperty("--art", artUrl ? `url("${artUrl}")` : "none");
+      $("cover").style.backgroundImage = S.style === 6 ? "" : (artUrl ? `url("${artUrl}")` : "");
+      // the record turns at 33⅓, or at 45 for quick songs
+      document.documentElement.style.setProperty("--spin", (S.bpm > 128 ? 60 / 45 : 1.8) + "s");
+      st.classList.remove("enter"); void st.offsetWidth; st.classList.add("enter");
+      S.introAt = performance.now();
+      document.body.classList.remove("idle-on"); document.body.classList.add("live");
+    };
+    if (artUrl) {
+      const img = new Image(); img.crossOrigin = "anonymous";
+      img.onload = () => {
+        try { S.pal = paletteFrom(img); } catch (e) { }
+        try { gl.bindTexture(gl.TEXTURE_2D, artTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img); S.hasArt = 1; } catch (e) { }
+        apply();
+      };
+      img.onerror = apply;
+      img.src = artUrl;
+    } else apply();
   }
 
-  player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, req => { show(req.media); return req; });
+  // ------------------------------------------------------------------ playback clock (from the receiver, smoothed)
+  const P = { cur: 0, dur: 0, at: performance.now(), playing: false };
+  let player = null;
+  function clock() { return P.cur + (P.playing ? (performance.now() - P.at) / 1000 : 0); }
 
-  const E = cast.framework.events.EventType;
-  const setState = s => { document.body.classList.remove("playing", "paused", "buffering"); document.body.classList.add(s); $("state").textContent = s === "paused" ? "Paused" : s === "buffering" ? "Loading" : ""; };
-  player.addEventListener(E.PLAYING, () => setState("playing"));
-  player.addEventListener(E.PAUSE, () => setState("paused"));
-  player.addEventListener(E.BUFFERING, e => { if (e.isBuffering) setState("buffering"); });
+  // ------------------------------------------------------------------ frame loop, with automatic quality
+  let frames = 0, slow = 0, lastT = performance.now(), sampleStart = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = now - lastT; lastT = now; frames++;
+    if (now - sampleStart > 2500) {
+      const avg = (now - sampleStart) / frames;
+      if (avg > 26 && scale > .22) { scale *= .8; resize(); } else if (avg < 15 && scale < .55) { scale = Math.min(.55, scale * 1.15); resize(); }
+      frames = 0; sampleStart = now;
+    }
+    if (!prog) return;
+    const tsong = clock();
+    const bpm = S.bpm > 40 ? S.bpm : 0;
+    let beatPos = bpm ? (tsong - S.beat) * bpm / 60 : now / 1000 * 1.6;
+    const beatT = beatPos - Math.floor(beatPos);
+    const intro = Math.min(1, (now - S.introAt) / 1800);
+    S.intro += (intro - S.intro) * .08;
+    const speed = (bpm ? Math.min(1.6, Math.max(.45, bpm / 118)) : .8) * (.7 + .6 * S.energy);
+    gl.uniform2f(U.uRes, cv.width, cv.height);
+    gl.uniform1f(U.uTime, now / 1000); gl.uniform1f(U.uBeat, beatPos); gl.uniform1f(U.uBeatT, beatT);
+    gl.uniform1f(U.uEnergy, S.energy); gl.uniform1f(U.uValence, S.valence); gl.uniform1f(U.uSpeed, speed);
+    gl.uniform1f(U.uIntro, .25 + .75 * S.intro); gl.uniform1f(U.uSeed, S.seed); gl.uniform1f(U.uHasArt, S.hasArt);
+    gl.uniform1f(U.uPlaying, P.playing ? 1 : .15); gl.uniform1i(U.uStyle, S.style);
+    gl.uniform3fv(U.uC0, S.pal[0]); gl.uniform3fv(U.uC1, S.pal[1]); gl.uniform3fv(U.uC2, S.pal[2]); gl.uniform3fv(U.uC3, S.pal[3]);
+    gl.uniform1i(U.uArt, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
 
-  setInterval(() => {
-    const cur = player.getCurrentTimeSec(), dur = player.getDurationSec();
+  function tick() {
+    const cur = clock(), dur = P.dur;
     $("cur").textContent = fmt(cur); $("dur").textContent = fmt(dur);
-    $("fill").style.width = dur > 0 ? (100 * cur / dur) + "%" : "0";
+    $("fill").style.width = dur > 0 ? Math.min(100, 100 * cur / dur) + "%" : "0";
+    document.body.classList.toggle("ending", dur > 40 && dur - cur < 25 && $("next").textContent !== "");
     const d = new Date(); $("clock").textContent = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
-  }, 1000);
+  }
 
-  const options = new cast.framework.CastReceiverOptions();
-  options.disableIdleTimeout = true;
-  options.maxInactivity = 3600;
-  context.start(options);
+  addEventListener("resize", resize);
+  setup();
+  requestAnimationFrame(frame);
+  setInterval(tick, 500);
+
+  // ------------------------------------------------------------------ Cast receiver
+  if (window.cast && cast.framework) {
+    const context = cast.framework.CastReceiverContext.getInstance();
+    player = context.getPlayerManager();
+    player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, req => { show(req.media); return req; });
+    const E = cast.framework.events.EventType;
+    const sync = () => { try { P.cur = player.getCurrentTimeSec() || 0; P.dur = player.getDurationSec() || P.dur; P.at = performance.now(); } catch (e) { } };
+    const set = s => { document.body.classList.toggle("paused", s === "paused"); $("state").textContent = s === "paused" ? "Paused" : ""; };
+    player.addEventListener(E.PLAYING, () => { sync(); P.playing = true; set("playing"); });
+    player.addEventListener(E.PAUSE, () => { sync(); P.playing = false; set("paused"); });
+    player.addEventListener(E.SEEKED, sync);
+    player.addEventListener(E.ENDED, () => { P.playing = false; });
+    setInterval(sync, 1000);
+    const options = new cast.framework.CastReceiverOptions();
+    options.disableIdleTimeout = true; options.maxInactivity = 3600;
+    context.start(options);
+  }
+  // preview hook (used to check the design off the TV)
+  window.__crate = { show, P, S };
 </script>
 </body>
 </html>
