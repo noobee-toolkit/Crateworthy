@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crateworthy</title>
+<script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+<style>
+  :root { --accent: #a78bfa; --ink: #f4f1fb; --ink2: rgba(244,241,251,.68); --ink3: rgba(244,241,251,.42); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: #07060b; color: var(--ink); overflow: hidden;
+    font-family: "Google Sans", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  cast-media-player { display: none; }
+
+  /* backdrop: the cover, huge and blurred, under a dark wash tinted with the cover's colour */
+  .bg { position: fixed; inset: -8%; background-size: cover; background-position: center; filter: blur(70px) saturate(1.4) brightness(.55);
+    transform: scale(1.1); transition: opacity 1.2s ease; animation: drift 60s ease-in-out infinite alternate; }
+  @keyframes drift { from { transform: scale(1.1) translate(-1.5%, -1%); } to { transform: scale(1.18) translate(1.5%, 1%); } }
+  .wash { position: fixed; inset: 0; background:
+    radial-gradient(ellipse at 20% 30%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%),
+    linear-gradient(180deg, rgba(7,6,11,.25) 0%, rgba(7,6,11,.55) 55%, rgba(7,6,11,.92) 100%); transition: background 1.2s ease; }
+
+  /* everything inside the TV-safe area (5 % from each edge) */
+  .stage { position: fixed; inset: 5vh 5vw; display: grid; grid-template-columns: auto 1fr; gap: 5vw; align-items: center; }
+  .cover { width: 62vh; height: 62vh; border-radius: 1.6vh; background: #1a1724 center/cover; box-shadow: 0 4vh 9vh rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06);
+    transition: transform .8s cubic-bezier(.2,.8,.2,1), opacity .6s ease; }
+  .playing .cover { transform: scale(1); } .paused .cover { transform: scale(.96); opacity: .8; }
+  .info { min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; }
+  .eyebrow { font-size: 2.1vh; letter-spacing: .32em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  .title { font-size: 7.2vh; line-height: 1.05; font-weight: 700; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .artist { font-size: 4vh; color: var(--ink); opacity: .92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .album { font-size: 2.8vh; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { margin-top: 3.5vh; height: .7vh; border-radius: .7vh; background: rgba(255,255,255,.14); overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--accent); border-radius: .7vh; transition: width .9s linear; box-shadow: 0 0 2vh var(--accent); }
+  .times { display: flex; justify-content: space-between; font-size: 2.2vh; color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .next { margin-top: 3vh; font-size: 2.4vh; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .next b { color: var(--ink3); font-weight: 500; letter-spacing: .2em; text-transform: uppercase; font-size: 1.8vh; margin-right: 1.2vw; }
+  .state { position: fixed; left: 5vw; bottom: 5vh; width: 62vh; text-align: center; font-size: 2.2vh; color: var(--ink2); letter-spacing: .25em; text-transform: uppercase; opacity: 0; transition: opacity .4s; }
+  .paused .state, .buffering .state { opacity: 1; }
+
+  .brand { position: fixed; right: 5vw; bottom: 5vh; display: flex; align-items: center; gap: 1vw; font-size: 2.4vh; color: var(--ink3); font-weight: 600; letter-spacing: .02em; }
+  .brand i { width: 2.6vh; height: 2.6vh; border-radius: 50%; border: .45vh solid var(--ink3); position: relative; }
+  .brand i::after { content: ""; position: absolute; inset: 30%; border-radius: 50%; background: var(--accent); }
+  .clock { position: fixed; right: 5vw; top: 5vh; font-size: 2.6vh; color: var(--ink3); font-variant-numeric: tabular-nums; }
+
+  /* the idle screen, before the first song */
+  .idle { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5vh; transition: opacity 1s ease; }
+  .idle .mark { width: 16vh; height: 16vh; border-radius: 50%; border: 2vh solid var(--ink); position: relative; animation: spin 8s linear infinite; }
+  .idle .mark::after { content: ""; position: absolute; inset: 32%; border-radius: 50%; background: var(--accent); }
+  .idle .mark::before { content: ""; position: absolute; right: -2vh; top: 50%; width: 4vh; height: 2.4vh; background: #07060b; transform: translateY(-50%); }
+  .idle h1 { font-size: 6vh; font-weight: 700; letter-spacing: -.01em; }
+  .idle p { font-size: 2.6vh; color: var(--ink2); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  body:not(.idle-on) .idle, body.idle-on .stage, body.idle-on .state, body.idle-on .brand { opacity: 0; pointer-events: none; }
+  .stage, .brand { transition: opacity .8s ease; }
+</style>
+</head>
+<body class="idle-on">
+  <div class="bg" id="bg"></div>
+  <div class="wash"></div>
+  <div class="idle"><div class="mark"></div><h1>Crateworthy</h1><p>Ready when you are</p></div>
+  <div class="stage">
+    <div class="cover" id="cover"></div>
+    <div class="info">
+      <div class="eyebrow" id="eyebrow">Now playing</div>
+      <div class="title" id="title"></div>
+      <div class="artist" id="artist"></div>
+      <div class="album" id="album"></div>
+      <div class="bar"><div class="fill" id="fill"></div></div>
+      <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+      <div class="next" id="next"></div>
+    </div>
+  </div>
+  <div class="state" id="state">Paused</div>
+  <div class="brand"><i></i>crateworthy</div>
+  <div class="clock" id="clock"></div>
+  <cast-media-player></cast-media-player>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const context = cast.framework.CastReceiverContext.getInstance();
+  const player = context.getPlayerManager();
+  const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+
+  // the cover's average bright colour becomes the accent (falls back to Crateworthy violet)
+  function accentFrom(url) {
+    const img = new Image(); img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas"); c.width = c.height = 24;
+        const g = c.getContext("2d"); g.drawImage(img, 0, 0, 24, 24);
+        const d = g.getImageData(0, 0, 24, 24).data; let r = 0, gr = 0, b = 0, n = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const mx = Math.max(d[i], d[i+1], d[i+2]), mn = Math.min(d[i], d[i+1], d[i+2]);
+          if (mx < 60 || mx - mn < 25) continue; r += d[i]; gr += d[i+1]; b += d[i+2]; n++;
+        }
+        if (n < 8) return;
+        r /= n; gr /= n; b /= n; const k = 210 / Math.max(r, gr, b);
+        document.documentElement.style.setProperty("--accent", `rgb(${Math.min(255, r*k)|0},${Math.min(255, gr*k)|0},${Math.min(255, b*k)|0})`);
+      } catch (e) { }
+    };
+    img.src = url;
+  }
+
+  function show(media) {
+    if (!media) return;
+    const md = media.metadata || {};
+    let extra = {};
+    try { extra = typeof media.customData === "string" ? JSON.parse(media.customData) : (media.customData || {}); } catch (e) { }
+    const sub = (md.subtitle || "").split(" · ");
+    const art = (md.images && md.images[0] && md.images[0].url) || "";
+    $("title").textContent = md.title || "";
+    $("artist").textContent = extra.artist || md.artist || sub[0] || "";
+    $("album").textContent = [extra.album || md.albumName || sub[1] || "", extra.year || ""].filter(Boolean).join(" · ");
+    $("eyebrow").textContent = extra.quality ? "Now playing · " + extra.quality : "Now playing";
+    $("next").innerHTML = extra.next ? "<b>Up next</b>" + extra.next.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "";
+    $("cover").style.backgroundImage = art ? `url("${art}")` : "";
+    $("bg").style.backgroundImage = art ? `url("${art}")` : "";
+    document.documentElement.style.setProperty("--accent", "#a78bfa");
+    if (art) accentFrom(art);
+    document.body.classList.remove("idle-on");
+  }
+
+  player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, req => { show(req.media); return req; });
+
+  const E = cast.framework.events.EventType;
+  const setState = s => { document.body.classList.remove("playing", "paused", "buffering"); document.body.classList.add(s); $("state").textContent = s === "paused" ? "Paused" : s === "buffering" ? "Loading" : ""; };
+  player.addEventListener(E.PLAYING, () => setState("playing"));
+  player.addEventListener(E.PAUSE, () => setState("paused"));
+  player.addEventListener(E.BUFFERING, e => { if (e.isBuffering) setState("buffering"); });
+
+  setInterval(() => {
+    const cur = player.getCurrentTimeSec(), dur = player.getDurationSec();
+    $("cur").textContent = fmt(cur); $("dur").textContent = fmt(dur);
+    $("fill").style.width = dur > 0 ? (100 * cur / dur) + "%" : "0";
+    const d = new Date(); $("clock").textContent = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+  }, 1000);
+
+  const options = new cast.framework.CastReceiverOptions();
+  options.disableIdleTimeout = true;
+  options.maxInactivity = 3600;
+  context.start(options);
+</script>
+</body>
+</html>
