@@ -87,6 +87,29 @@
   .styletag { position: fixed; left: 5.5vw; bottom: 5vh; font-size: 1.6vh; letter-spacing: .3em; text-transform: uppercase; color: var(--ink3); opacity: .7; }
   .l-cinema ~ .styletag { display: none; }
 
+  /* ---- inside the app (full-screen Now Playing): the visualizer band and the controls */
+  #viz { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .viz-on .stage { inset: 4vh 5.5vw 31vh; }
+  .viz-on .l-split .cover-wrap { width: 46vh; height: 46vh; }
+  .viz-on .l-split .info { left: calc(46vh + 5vw); }
+  .viz-on .l-poster .cover-wrap { width: 34vh; height: 34vh; }
+  .viz-on .l-poster .title { font-size: 5vh; }
+  .viz-on .l-cinema .cover-wrap { top: 0; width: 20vh; height: 20vh; }
+  .viz-on .l-cinema .title { font-size: 7vh; }
+  .viz-on .next { bottom: 33vh; }
+  .viz-on .styletag { display: none; }
+  .controls { position: fixed; left: 50%; top: 3.5vh; transform: translate(-50%, -2vh); display: flex; gap: 1.2vh; align-items: center;
+    padding: 1.2vh 1.6vh; border-radius: 4vh; background: rgba(10,8,16,.62); backdrop-filter: blur(2vh); border: 1px solid rgba(255,255,255,.1);
+    opacity: 0; transition: opacity .35s, transform .35s; z-index: 5; }
+  body.app.awake .controls { opacity: 1; transform: translate(-50%, 0); }
+  body.app:not(.awake) { cursor: none; }
+  .controls button { font: inherit; color: var(--ink); background: transparent; border: 0; border-radius: 3vh; padding: 1vh 1.6vh; font-size: 2vh; cursor: pointer; white-space: nowrap; }
+  .controls button:hover { background: rgba(255,255,255,.1); }
+  .controls button.big { font-size: 2.8vh; background: var(--accent); color: #0b0a10; padding: 1vh 2.2vh; }
+  .controls .sep { width: 1px; height: 3vh; background: rgba(255,255,255,.15); }
+  .hint { position: fixed; left: 50%; transform: translateX(-50%); top: 11vh; font-size: 1.5vh; color: var(--ink3); opacity: 0; transition: opacity .35s; }
+  body.app.awake .hint { opacity: .8; }
+
   /* idle screen */
   .idle { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5vh; transition: opacity 1s ease; }
   .idle .mark { width: 16vh; height: 16vh; border-radius: 50%; border: 2vh solid var(--ink); position: relative; animation: spin 8s linear infinite; }
@@ -115,6 +138,18 @@
   <div class="styletag" id="styletag"></div>
   <div class="next" id="next"></div>
   <div class="state" id="state">Paused</div>
+  <canvas id="viz"></canvas>
+  <div class="controls" id="controls" hidden>
+    <button data-cmd="prev" title="Previous (←)">⏮</button>
+    <button data-cmd="toggle" class="big" id="playbtn" title="Play or pause (Space)">⏯</button>
+    <button data-cmd="next" title="Next (→)">⏭</button>
+    <span class="sep"></span>
+    <button data-cmd="look" id="lookbtn" title="Next look (L)">Look</button>
+    <button data-cmd="viz" id="vizbtn" title="Visualizer (V)">Visualizer</button>
+    <span class="sep"></span>
+    <button data-cmd="close" title="Close (Esc)">✕</button>
+  </div>
+  <div class="hint" id="hint" hidden>Space play/pause · ← → songs · L look · V visualizer · Esc close</div>
   <cast-media-player></cast-media-player>
 
 
@@ -126,7 +161,7 @@ precision highp float;
 precision mediump float;
 #endif
 uniform vec2 uRes; uniform float uTime, uBeatT, uBar2, uEnergy, uValence, uSpeed, uBright, uSeed, uHasArt, uPlaying, uKickAmt;
-uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D uArt;
+uniform vec3 uC0, uC1, uC2, uC3; uniform sampler2D uArt; uniform float uAudioK, uUseAudio;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
@@ -142,7 +177,8 @@ vec2 screenArt(vec2 uv) { return (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0) * 0.62 
 // a soft kick on each beat: a quick rise, then fading over the beat
 // a gentle swell on each beat: rises over the first quarter of the beat and settles to nothing before the next one,
 // so it never steps from one frame to the next
-float kick() { float b = uBeatT; return smoothstep(0.0, 0.22, b) * (1.0 - smoothstep(0.22, 0.95, b)) * (0.35 + 0.65 * uEnergy) * uPlaying * uKickAmt; }
+float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - smoothstep(0.22, 0.95, b)) * (0.35 + 0.65 * uEnergy);
+  return mix(beat, uAudioK, uUseAudio) * uPlaying * uKickAmt; }
 </script>
 
 <script type="x-shader/x-fragment" class="style" data-name="Aurora">
@@ -370,7 +406,7 @@ float kick() { float b = uBeatT; return smoothstep(0.0, 0.22, b) * (1.0 - smooth
     const pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.bindAttribLocation(pr, 0, "a"); gl.linkProgram(pr);
     if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error("style " + STYLES[i] + ": link failed"); return progs[i] = null; }
     const U = {};
-    ["uRes","uTime","uBeatT","uBar2","uEnergy","uValence","uSpeed","uBright","uSeed","uHasArt","uPlaying","uKickAmt","uC0","uC1","uC2","uC3","uArt"].forEach(n => U[n] = gl.getUniformLocation(pr, n));
+    ["uAudioK","uUseAudio","uRes","uTime","uBeatT","uBar2","uEnergy","uValence","uSpeed","uBright","uSeed","uHasArt","uPlaying","uKickAmt","uC0","uC1","uC2","uC3","uArt"].forEach(n => U[n] = gl.getUniformLocation(pr, n));
     return progs[i] = { pr, U };
   }
   function setup() {
@@ -468,8 +504,9 @@ float kick() { float b = uBeatT; return smoothstep(0.0, 0.22, b) * (1.0 - smooth
   }
 
   // the moment of the change (the screen is dark): texture, colours, style, words
+  let lastPd = null;
   function apply(pd, now) {
-    const x = pd.x;
+    const x = pd.x; lastPd = pd;
     S.hasArt = 0;
     if (pd.img) { try { gl.bindTexture(gl.TEXTURE_2D, artTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, pd.img); S.hasArt = 1; } catch (e) { } }
     if (pd.pal) S.pal = pd.pal;
@@ -546,11 +583,15 @@ float kick() { float b = uBeatT; return smoothstep(0.0, 0.22, b) * (1.0 - smooth
     gl.uniform1f(U.uEnergy, S.energy); gl.uniform1f(U.uValence, S.valence); gl.uniform1f(U.uSpeed, speed);
     gl.uniform1f(U.uBright, bright); gl.uniform1f(U.uSeed, S.seed); gl.uniform1f(U.uHasArt, S.hasArt);
     gl.uniform1f(U.uPlaying, P.playing ? 1 : .15); gl.uniform1f(U.uKickAmt, S.motion.kick);
+    // inside the app the beat comes from the sound itself: the bass, eased in over a few frames and out slowly
+    const fresh = A.at && now - A.at < 300;
+    A.env += ((fresh ? A.bass : 0) - A.env) * ((fresh ? A.bass : 0) > A.env ? .35 : .07);
+    gl.uniform1f(U.uAudioK, Math.min(1, A.env * 1.2)); gl.uniform1f(U.uUseAudio, fresh ? 1 : 0);
     gl.uniform3fv(U.uC0, S.pal[0]); gl.uniform3fv(U.uC1, S.pal[1]); gl.uniform3fv(U.uC2, S.pal[2]); gl.uniform3fv(U.uC3, S.pal[3]);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, artTex); gl.uniform1i(U.uArt, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  function loop(now) { requestAnimationFrame(loop); frame(now); }
+  function loop(now) { requestAnimationFrame(loop); frame(now); if (APP) drawViz(now); }
 
   function tick() {
     const cur = clock(), dur = P.dur;
@@ -564,8 +605,99 @@ float kick() { float b = uBeatT; return smoothstep(0.0, 0.22, b) * (1.0 - smooth
   if (!window.__qa) requestAnimationFrame(loop);
   setInterval(tick, 500);
 
-  // ------------------------------------------------------------------ Cast receiver
-  if (window.cast && cast.framework) {
+
+  // ================================================================== inside the app (full-screen Now Playing)
+  const APP = !!(window.chrome && window.chrome.webview);
+  const A = { bass: 0, env: 0, at: 0, bands: null, wave: null, lv: [0, 0, 0, 0], viz: 0, peaks: [], vu: [0, 0], vuAt: 0, smooth: [] };
+  const VIZ = ["Off", "Spectrum", "Oscilloscope", "VU meters"];
+  const vz = $("viz"), vx = vz.getContext("2d");
+  function sizeViz() { vz.width = innerWidth * devicePixelRatio; vz.height = innerHeight * devicePixelRatio; }
+  function setViz(n) { A.viz = (n + VIZ.length) % VIZ.length; document.body.classList.toggle("viz-on", A.viz > 0); $("vizbtn").textContent = "Visualizer: " + VIZ[A.viz]; vx.clearRect(0, 0, vz.width, vz.height); }
+  function post(o) { try { window.chrome.webview.postMessage(o); } catch (e) { } }
+  function accentRGB() { return getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#a78bfa"; }
+
+  function drawViz(now) {
+    if (!A.viz) return;
+    const W = vz.width, H = vz.height, dpr = devicePixelRatio; vx.clearRect(0, 0, W, H);
+    const acc = accentRGB(), top = H * .72, bandH = H * .24, left = W * .055, right = W * .945;
+    if (A.viz === 1 && A.bands) {                     // SPECTRUM: bars with falling peak caps and a soft reflection
+      const n = A.bands.length, gap = W * .004, bw = (right - left - gap * (n - 1)) / n;
+      const grad = vx.createLinearGradient(0, top + bandH, 0, top); grad.addColorStop(0, acc); grad.addColorStop(1, "rgba(255,255,255,.9)");
+      for (let i = 0; i < n; i++) {
+        const v = A.bands[i]; A.smooth[i] = Math.max(v, (A.smooth[i] || 0) - .025); const h = A.smooth[i] * bandH;
+        A.peaks[i] = Math.max(h, (A.peaks[i] || 0) - bandH * .006);
+        const x = left + i * (bw + gap);
+        vx.fillStyle = grad; vx.globalAlpha = .92; vx.fillRect(x, top + bandH - h, bw, h);
+        vx.globalAlpha = .18; vx.fillRect(x, top + bandH + 2 * dpr, bw, h * .35);
+        vx.globalAlpha = 1; vx.fillStyle = "rgba(255,255,255,.85)"; vx.fillRect(x, top + bandH - A.peaks[i] - 3 * dpr, bw, 2 * dpr);
+      }
+    } else if (A.viz === 2 && A.wave) {               // OSCILLOSCOPE: a steady trace with a glow
+      const w = A.wave, n = w.length, mid = top + bandH * .5;
+      vx.lineWidth = 2.2 * dpr; vx.strokeStyle = acc; vx.shadowColor = acc; vx.shadowBlur = 14 * dpr; vx.beginPath();
+      for (let i = 0; i < n; i++) { const x = left + (right - left) * i / (n - 1), y = mid - Math.max(-1, Math.min(1, w[i] * 1.6)) * bandH * .48; i ? vx.lineTo(x, y) : vx.moveTo(x, y); }
+      vx.stroke(); vx.shadowBlur = 0;
+      vx.globalAlpha = .15; vx.fillStyle = acc; vx.fillRect(left, mid, right - left, 1 * dpr); vx.globalAlpha = 1;
+    } else if (A.viz === 3) {                         // VU METERS: two analogue meters with proper needle ballistics
+      const dt = Math.min(.1, (now - (A.vuAt || now)) / 1000); A.vuAt = now;
+      const mw = Math.min(W * .3, bandH * 1.9), mh = bandH, gapm = W * .03, x0 = W / 2 - mw - gapm / 2;
+      for (let c = 0; c < 2; c++) {
+        const db = 20 * Math.log10(Math.max(1e-5, A.lv[c])) + 18;            // -18 dBFS RMS reads 0 VU
+        const pos = Math.max(0, Math.min(1, (db + 20) / 23));                // -20 .. +3 VU across the dial
+        A.vu[c] += (pos - A.vu[c]) * Math.min(1, dt / .3 * 2.2);             // about 300 ms to settle, like a real VU
+        const x = x0 + c * (mw + gapm), y = top;
+        vx.fillStyle = "#efe6d2"; vx.strokeStyle = "rgba(0,0,0,.35)"; vx.lineWidth = 2 * dpr;
+        roundRect(x, y, mw, mh, 12 * dpr); vx.fill(); vx.stroke();
+        vx.save(); roundRect(x, y, mw, mh, 12 * dpr); vx.clip();   // the scale and needle stay on the dial
+        const cx = x + mw / 2, cy = y + mh * 1.05, R = mh * .82, a0 = -Math.PI * .78, a1 = -Math.PI * .22;
+        vx.lineWidth = 1.5 * dpr; vx.strokeStyle = "#2a2622";
+        vx.beginPath(); vx.arc(cx, cy, R, a0, a1); vx.stroke();
+        vx.strokeStyle = "#c0392b"; vx.lineWidth = 4 * dpr; vx.beginPath(); vx.arc(cx, cy, R, a0 + (a1 - a0) * (20 / 23), a1); vx.stroke();
+        vx.fillStyle = "#2a2622"; vx.font = `${mh * .09}px Roboto, Arial`; vx.textAlign = "center";
+        [-20, -10, -7, -5, -3, -1, 0, 1, 2, 3].forEach(m => { const a = a0 + (a1 - a0) * ((m + 20) / 23); const r1 = R, r2 = R * (m % 5 === 0 || m >= 0 ? .9 : .94);
+          vx.strokeStyle = m > 0 ? "#c0392b" : "#2a2622"; vx.lineWidth = 1.5 * dpr; vx.beginPath(); vx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); vx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); vx.stroke();
+          if ([-20, -10, -5, 0, 3].includes(m)) { vx.fillStyle = m > 0 ? "#c0392b" : "#2a2622"; vx.fillText(String(Math.abs(m)), cx + Math.cos(a) * R * .8, cy + Math.sin(a) * R * .8); } });
+        vx.fillStyle = "#2a2622"; vx.font = `600 ${mh * .12}px Roboto, Arial`; vx.fillText("VU", cx, y + mh * .62); vx.font = `${mh * .08}px Roboto, Arial`; vx.fillText(c ? "R" : "L", x + mw * .9, y + mh * .2);
+        const a = a0 + (a1 - a0) * A.vu[c];
+        vx.strokeStyle = "#111"; vx.lineWidth = 2 * dpr; vx.beginPath(); vx.moveTo(cx, cy); vx.lineTo(cx + Math.cos(a) * R * 1.02, cy + Math.sin(a) * R * 1.02); vx.stroke();
+        const pk = A.lv[c + 2] > .98; vx.fillStyle = pk ? "#ff3b30" : "rgba(120,30,20,.35)"; vx.beginPath(); vx.arc(x + mw * .1, y + mh * .2, mh * .04, 0, 7); vx.fill();
+        vx.restore();
+      }
+    }
+  }
+  function roundRect(x, y, w, h, r) { vx.beginPath(); vx.moveTo(x + r, y); vx.arcTo(x + w, y, x + w, y + h, r); vx.arcTo(x + w, y + h, x, y + h, r); vx.arcTo(x, y + h, x, y, r); vx.arcTo(x, y, x + w, y, r); vx.closePath(); }
+
+  if (APP) {
+    document.body.classList.add("app"); $("controls").hidden = false; $("hint").hidden = false;
+    sizeViz(); addEventListener("resize", sizeViz);
+    window.chrome.webview.addEventListener("message", ev => {
+      const m = ev.data || {};
+      if (m.t === "load") show(m.media);
+      else if (m.t === "pos") { sample(m.cur, m.dur, m.playing); document.body.classList.toggle("paused", !m.playing); $("state").textContent = m.playing ? "" : "Paused"; }
+      else if (m.t === "audio") { A.bands = m.b; A.wave = m.w; A.lv = m.l; A.at = performance.now(); A.bass = m.b ? Math.min(1, (m.b[0] + m.b[1] + m.b[2] + m.b[3] + m.b[4]) / 5 * 1.25) : 0; }
+      else if (m.t === "viz") setViz(m.mode | 0);
+    });
+    let idle = 0;
+    const wake = () => { document.body.classList.add("awake"); clearTimeout(idle); idle = setTimeout(() => document.body.classList.remove("awake"), 3000); };
+    addEventListener("mousemove", wake); addEventListener("mousedown", wake);
+    const nextLook = () => {
+      if (!lastPd) return;
+      const cur = S.style, n = STYLES.length; let i = cur;
+      do { i = (i + 1) % n; } while ((NEEDS_ART[i] && !S.hasArt) || !program(i));
+      post({ cmd: "look", name: STYLES[i] });
+      lastPd.x.style = STYLES[i]; S.pending = lastPd; S.outAt = performance.now();
+    };
+    $("controls").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; wake();
+      const c = b.dataset.cmd; if (c === "look") nextLook(); else if (c === "viz") { setViz(A.viz + 1); post({ cmd: "viz", mode: A.viz }); } else post({ cmd: c }); });
+    addEventListener("keydown", e => { wake();
+      if (e.key === "Escape") post({ cmd: "close" }); else if (e.key === " ") { post({ cmd: "toggle" }); e.preventDefault(); }
+      else if (e.key === "ArrowRight") post({ cmd: "next" }); else if (e.key === "ArrowLeft") post({ cmd: "prev" });
+      else if (e.key === "v" || e.key === "V") { setViz(A.viz + 1); post({ cmd: "viz", mode: A.viz }); } else if (e.key === "l" || e.key === "L") nextLook(); });
+    setViz(0); wake();
+    post({ cmd: "ready" });
+  }
+
+  // ------------------------------------------------------------------ Cast receiver (on the TV only)
+  if (!APP && window.cast && cast.framework) {
     const context = cast.framework.CastReceiverContext.getInstance();
     const player = context.getPlayerManager();
     player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, req => { show(req.media); return req; });
