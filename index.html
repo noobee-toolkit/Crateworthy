@@ -110,6 +110,17 @@
   .hint { position: fixed; left: 50%; transform: translateX(-50%); top: 11vh; font-size: 1.5vh; color: var(--ink3); opacity: 0; transition: opacity .35s; }
   body.app.awake .hint { opacity: .8; }
 
+  /* lyrics (inside the app): the line being sung large, the one before fading up and away, the next waiting below */
+  #lyrics { position: fixed; left: 5.5vw; right: 5.5vw; bottom: 5vh; height: 24vh; display: none; flex-direction: column; justify-content: center; align-items: center; text-align: center; pointer-events: none; }
+  .lyrics-on #lyrics { display: flex; }
+  #lyrics .lyp, #lyrics .lyn { font-size: 2.6vh; color: var(--ink3); transition: all .5s ease; min-height: 3.4vh; }
+  #lyrics .cur { font-size: 5.2vh; font-weight: 700; line-height: 1.15; margin: 1.2vh 0; letter-spacing: -.01em; max-width: 86vw;
+    background: linear-gradient(90deg, var(--ink) var(--fill, 0%), rgba(246,243,252,.38) var(--fill, 0%)); -webkit-background-clip: text; background-clip: text; color: transparent;
+    text-shadow: none; filter: drop-shadow(0 .4vh 2vh rgba(0,0,0,.5)); }
+  #lyrics .cur.swap { animation: lyricIn .55s cubic-bezier(.2,.8,.2,1); }
+  @keyframes lyricIn { from { opacity: 0; transform: translateY(2.4vh) scale(.98); } }
+  #lyrics .plain { font-size: 2.4vh; color: var(--ink2); white-space: pre-line; max-height: 24vh; overflow: hidden; }
+
   /* idle screen */
   .idle { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5vh; transition: opacity 1s ease; }
   .idle .mark { width: 16vh; height: 16vh; border-radius: 50%; border: 2vh solid var(--ink); position: relative; animation: spin 8s linear infinite; }
@@ -139,6 +150,7 @@
   <div class="next" id="next"></div>
   <div class="state" id="state">Paused</div>
   <canvas id="viz"></canvas>
+  <div id="lyrics"><div class="lyp" id="lyPrev"></div><div class="cur" id="lyCur"></div><div class="lyn" id="lyNext"></div></div>
   <div class="controls" id="controls" hidden>
     <button data-cmd="prev" title="Previous (←)">⏮</button>
     <button data-cmd="toggle" class="big" id="playbtn" title="Play or pause (Space)">⏯</button>
@@ -609,14 +621,38 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
   // ================================================================== inside the app (full-screen Now Playing)
   const APP = !!(window.chrome && window.chrome.webview);
   const A = { bass: 0, env: 0, at: 0, bands: null, wave: null, lv: [0, 0, 0, 0], viz: 0, peaks: [], vu: [0, 0], vuAt: 0, smooth: [] };
-  const VIZ = ["Off", "Spectrum", "Oscilloscope", "VU meters"];
+  const VIZ = ["Off", "Spectrum", "Oscilloscope", "VU meters", "Lyrics"];
+  const LY = { lines: null, plain: "", idx: -2 };
   const vz = $("viz"), vx = vz.getContext("2d");
   function sizeViz() { vz.width = innerWidth * devicePixelRatio; vz.height = innerHeight * devicePixelRatio; }
-  function setViz(n) { A.viz = (n + VIZ.length) % VIZ.length; document.body.classList.toggle("viz-on", A.viz > 0); $("vizbtn").textContent = "Visualizer: " + VIZ[A.viz]; vx.clearRect(0, 0, vz.width, vz.height); }
+  function setViz(n) { A.viz = (n + VIZ.length) % VIZ.length; document.body.classList.toggle("viz-on", A.viz > 0); document.body.classList.toggle("lyrics-on", A.viz === 4); LY.idx = -2; $("vizbtn").textContent = "Visualizer: " + VIZ[A.viz]; vx.clearRect(0, 0, vz.width, vz.height); }
   function post(o) { try { window.chrome.webview.postMessage(o); } catch (e) { } }
   function accentRGB() { return getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#a78bfa"; }
 
+  function drawLyrics() {
+    if (!LY.lines) {
+      $("lyPrev").textContent = ""; $("lyNext").textContent = "";
+      $("lyCur").textContent = LY.plain ? "" : "No lyrics found for this song";
+      $("lyCur").style.setProperty("--fill", "100%");
+      if (LY.plain && LY.idx !== -3) { LY.idx = -3; $("lyPrev").innerHTML = '<div class="plain"></div>'; $("lyPrev").firstChild.textContent = LY.plain.split("\n").slice(0, 8).join("\n"); }
+      return;
+    }
+    const t = clock(); const L = LY.lines; let i = -1;
+    for (let k = 0; k < L.length; k++) { if (L[k][0] <= t + .15) i = k; else break; }
+    if (i !== LY.idx) {
+      LY.idx = i;
+      $("lyPrev").textContent = i > 0 ? L[i - 1][1] : "";
+      $("lyCur").textContent = i >= 0 ? (L[i][1] || "♪") : (L[0] ? "♪" : "");
+      $("lyNext").textContent = i + 1 < L.length ? L[i + 1][1] : "";
+      const c = $("lyCur"); c.classList.remove("swap"); void c.offsetWidth; c.classList.add("swap");
+    }
+    // the line fills in as it's sung (its time to the next line)
+    if (i >= 0) { const start = L[i][0], end = i + 1 < L.length ? L[i + 1][0] : start + 4; const f = Math.max(0, Math.min(1, (t - start) / Math.max(.8, end - start) * 1.15));
+      $("lyCur").style.setProperty("--fill", (f * 100).toFixed(1) + "%"); }
+  }
+
   function drawViz(now) {
+    if (A.viz === 4) { vx.clearRect(0, 0, vz.width, vz.height); drawLyrics(); return; }
     if (!A.viz) return;
     const W = vz.width, H = vz.height, dpr = devicePixelRatio; vx.clearRect(0, 0, W, H);
     const acc = accentRGB(), top = H * .72, bandH = H * .24, left = W * .055, right = W * .945;
@@ -671,10 +707,11 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     sizeViz(); addEventListener("resize", sizeViz);
     window.chrome.webview.addEventListener("message", ev => {
       const m = ev.data || {};
-      if (m.t === "load") show(m.media);
+      if (m.t === "load") { show(m.media); LY.lines = null; LY.plain = ""; LY.idx = -2; }
       else if (m.t === "pos") { sample(m.cur, m.dur, m.playing); document.body.classList.toggle("paused", !m.playing); $("state").textContent = m.playing ? "" : "Paused"; }
       else if (m.t === "audio") { A.bands = m.b; A.wave = m.w; A.lv = m.l; A.at = performance.now(); A.bass = m.b ? Math.min(1, (m.b[0] + m.b[1] + m.b[2] + m.b[3] + m.b[4]) / 5 * 1.25) : 0; }
       else if (m.t === "viz") setViz(m.mode | 0);
+      else if (m.t === "lyrics") { LY.lines = m.lines && m.lines.length ? m.lines : null; LY.plain = m.plain || ""; LY.idx = -2; }
     });
     let idle = 0;
     const wake = () => { document.body.classList.add("awake"); clearTimeout(idle); idle = setTimeout(() => document.body.classList.remove("awake"), 3000); };
