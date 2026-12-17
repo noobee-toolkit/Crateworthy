@@ -60,6 +60,15 @@
     -webkit-mask: radial-gradient(circle, transparent 0 34%, #000 34.5%); }
   .vinyl .cover { position: relative; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .noart .cover-wrap { display: none; }
+  /* display modes, chosen with OK on the remote: everything / the record spinning / the picture alone */
+  body.m-clean .stage .info, body.m-clean .next, body.m-clean .styletag, body.m-clean .brand, body.m-clean .clock { opacity: 0; transition: opacity .8s; }
+  body.m-clean .stage .cover-wrap { opacity: 0; transition: opacity .8s; }
+  .toast { position: fixed; left: 50%; bottom: 7vh; transform: translateX(-50%); padding: 1.4vh 2.6vh; border-radius: 99px;
+           background: rgba(10,8,16,.72); color: var(--ink); font: 500 2.4vh/1.2 system-ui, sans-serif; letter-spacing: .02em;
+           opacity: 0; transition: opacity .35s; pointer-events: none; z-index: 60; backdrop-filter: blur(8px); white-space: nowrap; }
+  .toast.on { opacity: 1; }
+  .toast small { display: block; margin-top: .6vh; font-size: 1.7vh; color: var(--ink3); text-align: center; }
 
   .eyebrow { font-size: 2vh; letter-spacing: .34em; text-transform: uppercase; color: var(--accent); font-weight: 600; text-shadow: 0 0 2vh color-mix(in srgb, var(--accent) 50%, transparent); }
   .title { font-size: 7.4vh; line-height: 1.04; font-weight: 700; letter-spacing: -.015em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 .4vh 3vh rgba(0,0,0,.45); }
@@ -161,6 +170,7 @@
   <div class="styletag" id="styletag"></div>
   <div class="next" id="next"></div>
   <div class="state" id="state">Paused</div>
+  <div class="toast" id="toast"></div>
   <canvas id="viz"></canvas>
   <div id="lyrics"><div class="lyp" id="lyPrev"></div><div class="cur" id="lyCur"></div><div class="lyn" id="lyNext"></div></div>
   <div class="controls" id="controls" hidden>
@@ -406,6 +416,62 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     col = mix(blur * 0.42, sharp * 0.9 + 0.04, clamp(drops, 0.0, 1.0));
     col *= 1.0 - 0.6 * dot(p * 0.8, p * 0.8);
 </script>
+<script type="x-shader/x-fragment" class="style" data-name="Turntable" data-art="1">
+    // a record on the platter: grooves catching the light, the cover as its label, turning at 33⅓
+    vec2 c = p - vec2(0.42, 0.0); float r = length(c); float R = 0.47;
+    vec2 sa = screenArt(uv);
+    vec3 bg = (art(sa + vec2(0.035, 0.0)) + art(sa - vec2(0.035, 0.0)) + art(sa + vec2(0.0, 0.035)) + art(sa - vec2(0.0, 0.035))) * 0.25;
+    col = bg * 0.26 + uC0 * 0.08;
+    float ang = -uTime * 3.49 * mix(0.0, 1.0, uPlaying > 0.5 ? 1.0 : 0.0) * 0.32;
+    float ca = cos(ang), sn = sin(ang); vec2 rc = vec2(ca * c.x - sn * c.y, sn * c.x + ca * c.y);
+    float disc = smoothstep(R + px, R - px, r);
+    float gr = 0.5 + 0.5 * sin(r * 540.0 + 6.0 * hash(vec2(floor(r * 70.0), 3.0)));
+    vec3 vinyl = vec3(0.03) + vec3(0.028) * gr * smoothstep(0.17, 0.2, r) * smoothstep(R - 0.005, R - 0.02, r);
+    float a = atan(c.y, c.x);
+    float sheen = (pow(abs(cos(a - 0.7)), 22.0) + 0.6 * pow(abs(cos(a + 2.2)), 30.0)) * smoothstep(0.17, R, r);
+    vinyl += mix(vec3(0.22, 0.21, 0.25), pal(0.6) * 0.5, 0.35) * sheen * (0.7 + 0.5 * k);
+    float L = 0.165; float lab = smoothstep(L + px, L - px, r);
+    vec3 label = art(rc / (2.0 * L) + 0.5) * (0.92 + 0.08 * sin(r * 300.0));
+    vec3 rec = mix(vinyl, label, lab);
+    rec = mix(rec, vec3(0.01), smoothstep(0.011 + px, 0.011 - px, r));
+    float shadow = smoothstep(R + 0.09, R - 0.01, length(c - vec2(0.02, -0.03))) * (1.0 - disc);
+    col *= 1.0 - 0.55 * shadow;
+    col = mix(col, rec, disc);
+    col += pal(0.5) * 0.06 * exp(-r * 3.0) * k;
+    col *= 1.0 - 0.5 * dot(p * 0.7, p * 0.7);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Dunes">
+    // dunes at dusk, layer on layer, drifting slowly, a low sun breathing with the beat
+    vec3 sky = mix(pal(0.85) * 0.55, pal(0.12) * 0.22, smoothstep(-0.25, 0.65, p.y));
+    col = sky;
+    vec2 sp = p - vec2(-0.45, 0.2 + 0.03 * sin(t * 0.05)); float sr = length(sp);
+    col += pal(0.6) * (smoothstep(0.11 + px, 0.11 - px, sr) * 0.9 + exp(-sr * 4.5) * (0.35 + 0.35 * k));
+    for (int i = 0; i < 5; i++) {
+      float fi = float(i);
+      float h = 0.14 - fi * 0.11 + 0.06 * sin(p.x * (1.7 + fi * 0.8) + t * 0.04 * (1.0 + fi) + fi * 1.9)
+              + 0.035 * fbm(vec2(p.x * 2.6 + fi * 4.0 + t * 0.015 * (fi + 1.0), fi * 2.0));
+      float m = smoothstep(h + px * 1.5, h - px * 1.5, p.y);
+      vec3 dc = pal(0.2 + fi * 0.13) * (0.16 + fi * 0.11);
+      dc += pal(0.62) * 0.22 * exp(-abs(p.y - h) * 60.0) * (1.0 - fi * 0.15);
+      col = mix(col, dc, m);
+    }
+    col *= 1.0 - 0.45 * dot(p * 0.8, p * 0.8);
+</script>
+
+<script type="x-shader/x-fragment" class="style" data-name="Ink">
+    // ink blooming in water: slow, folding, the cover's colours bleeding into each other
+    vec2 q = p * 1.25; float tt = t * 0.045;
+    vec2 w = vec2(fbm(q + vec2(tt, -tt * 0.7)), fbm(q + vec2(-tt * 1.2, tt * 0.6) + 3.7));
+    vec2 w2 = vec2(fbm(q + 2.2 * w + vec2(1.7, 9.2) + tt), fbm(q + 2.2 * w + vec2(8.3, 2.8) - tt));
+    float f = fbm(q + 2.6 * w2 + vec2(0.0, -t * 0.025));
+    float ink = smoothstep(0.32, 0.78, f);
+    col = mix(uC0 * 0.22, pal(f * 1.1 + 0.15 + tt * 0.2) * 0.95, ink);
+    col += pal(0.72) * pow(ink, 5.0) * 0.35 * (1.0 + 0.8 * k);
+    col += pal(0.3) * 0.05 * fbm(p * 6.0 + tt * 3.0);
+    col *= 1.0 - 0.5 * dot(p * 0.75, p * 0.75);
+</script>
+
 <script>
   const $ = id => document.getElementById(id);
   const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
@@ -433,6 +499,14 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     ["uAudioK","uUseAudio","uRes","uTime","uBeatT","uBar2","uEnergy","uValence","uSpeed","uBright","uSeed","uHasArt","uPlaying","uKickAmt","uC0","uC1","uC2","uC3","uArt"].forEach(n => U[n] = gl.getUniformLocation(pr, n));
     return progs[i] = { pr, U };
   }
+  // the TV can take the graphics surface away when memory runs short (the record room loading beside it did this):
+  // without this the picture froze while the music played on. It's rebuilt, and the cover put back.
+  let glLost = false;
+  cv.addEventListener("webglcontextlost", e => { e.preventDefault(); glLost = true; });
+  cv.addEventListener("webglcontextrestored", () => {
+    glLost = false; for (const k in progs) delete progs[k]; setup();
+    if (lastPd && lastPd.img) { try { gl.bindTexture(gl.TEXTURE_2D, artTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, lastPd.img); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); S.hasArt = 1; } catch (e) { } }
+  });
   function setup() {
     if (!gl) return;
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
@@ -444,6 +518,35 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     resize();
   }
   function resize() { cv.width = Math.round(innerWidth * scale); cv.height = Math.round(innerHeight * scale); if (gl) gl.viewport(0, 0, cv.width, cv.height); }
+
+  // ------------------------------------------------------------------ display choices (from the remote)
+  const VIEW = { mode: 0, spin: false };
+  let toastTimer = null;
+  function toast(text, ms) {
+    const el = $("toast"); if (!el) return;
+    const parts = String(text).split(" · ");
+    el.innerHTML = parts.length > 2 ? parts[0].replace(/</g, "&lt;") + "<small>" + parts.slice(1).join(" · ").replace(/</g, "&lt;") + "</small>" : String(text).replace(/</g, "&lt;");
+    el.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("on"), ms || 1800);
+  }
+  // ↑ ↓: the next or previous look, straight away (it stays until the next song chooses its own)
+  function nextLook(dir) {
+    if (!lastPd) return;
+    let i = S.style;
+    for (let n = 0; n < STYLES.length; n++) { i = (i + dir + STYLES.length) % STYLES.length; if (program(i) && (!NEEDS_ART[i] || S.hasArt)) break; }
+    const pd = Object.assign({}, lastPd, { x: Object.assign({}, lastPd.x, { style: STYLES[i] }) });
+    S.pending = pd; S.outAt = performance.now();
+    toast(STYLES[i]);
+  }
+  // OK: everything shown → the cover as a spinning record → the picture alone → back
+  function cycleView() {
+    VIEW.mode = (VIEW.mode + 1) % 3;
+    VIEW.spin = VIEW.mode === 1;
+    document.body.classList.toggle("m-clean", VIEW.mode === 2);
+    if (lastPd) { const st = $("stage"); const name = STYLES[S.style];
+      st.classList.toggle("vinyl", (name === "Vinyl" || VIEW.spin) && name !== "Turntable");
+      $("cover").style.backgroundImage = name === "Vinyl" || VIEW.spin ? "" : (lastPd.artUrl ? `url("${lastPd.artUrl}")` : ""); }
+    toast(["Everything", "Spinning record", "Just the picture"][VIEW.mode]);
+  }
 
   // ------------------------------------------------------------------ the song's look
   const S = { style: 0, energy: .5, valence: .5, bpm: 0, beat: 0, seed: .3, hasArt: 0, motion: MOTION.balanced,
@@ -469,6 +572,12 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     if (has("folk", "acoustic", "singer", "country", "americana")) { add("Ripple", 1.8); add("Rain", 1.4); add("Film", 1); }
     if (has("r&b", "rnb", "neo soul", "pop", "k-pop")) { add("Bloom", 2.2); add("Silk", 1.4); add("Liquid", 1); }
     if (has("lo-fi", "lofi", "sad", "emo", "slowcore")) { add("Rain", 2.4); add("Liquid", 1); }
+    if (has("jazz", "soul", "funk", "blues", "motown", "reggae", "dub", "ska")) { add("Turntable", 2.6); }
+    if (has("tamil", "kollywood", "telugu", "tollywood", "bollywood", "filmi", "indian", "carnatic", "hindustani", "desi", "punjabi",
+            "afro", "latin", "arab", "world", "k-pop", "j-pop", "flamenco", "fado", "highlife")) { add("Dunes", 2.2); add("Ink", 1.8); add("Bloom", .8); }
+    if (has("ambient", "classical", "piano", "instrumental", "soundtrack", "score")) { add("Ink", 1.6); add("Dunes", 1); }
+    if (y && y < 1990) add("Turntable", 1.3);
+    add("Turntable", .6); add("Ink", .5); add("Dunes", .5);
     if (y && y < 1980) { add("Film", 2.2); add("Vinyl", 1.6); } else if (y && y < 1995) { add("Halftone", 1); add("Film", .8); add("Neon", .6); }
     if (e > .7) { add("Pulse", 1.4); add("Laser", 1.2); add("Neon", 1); add("Tunnel", .9); }
     else if (e < .35) { add("Aurora", 1.4); add("Liquid", 1.4); add("Ripple", 1.3); add("Silk", 1); add("Nebula", .9); }
@@ -532,7 +641,7 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
   function apply(pd, now) {
     const x = pd.x; lastPd = pd;
     S.hasArt = 0;
-    if (pd.img) { try { gl.bindTexture(gl.TEXTURE_2D, artTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, pd.img); S.hasArt = 1; } catch (e) { } }
+    if (pd.img) { try { gl.bindTexture(gl.TEXTURE_2D, artTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, pd.img); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); S.hasArt = 1; } catch (e) { } }
     if (pd.pal) S.pal = pd.pal;
     document.documentElement.style.setProperty("--accent", pd.pal ? accentOf(pd.pal) : "#a78bfa");
     S.energy = x.energy === "" || x.energy == null ? .55 : +x.energy;
@@ -550,12 +659,13 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     $("eyebrow").textContent = x.quality ? "Now playing · " + x.quality : "Now playing";
     $("next").innerHTML = x.next ? "<b>Up next</b>" + x.next.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "";
     const name = STYLES[S.style];
-    const layout = name === "Film" || name === "Neon" || name === "Rain" ? "l-cinema"
+    const layout = name === "Film" || name === "Neon" || name === "Rain" || name === "Turntable" ? "l-cinema"
       : ["Prism", "Nebula", "Tunnel", "Stained Glass"].includes(name) ? (S.seed > .5 ? "l-poster" : "l-split") : "l-split";
-    const st = $("stage"); st.className = "stage " + layout + (name === "Vinyl" ? " vinyl" : "");
+    const st = $("stage"); st.className = "stage " + layout + ((name === "Vinyl" || VIEW.spin) && name !== "Turntable" ? " vinyl" : "") + (name === "Turntable" ? " noart" : "");
     $("styletag").textContent = name;
     $("cover").style.setProperty("--art", pd.artUrl ? `url("${pd.artUrl}")` : "none");
-    $("cover").style.backgroundImage = name === "Vinyl" ? "" : (pd.artUrl ? `url("${pd.artUrl}")` : "");
+    $("cover").style.backgroundImage = name === "Vinyl" || VIEW.spin ? "" : (pd.artUrl ? `url("${pd.artUrl}")` : "");
+    S.ctl = x.ctl || S.ctl || "";
     document.documentElement.style.setProperty("--spin", (S.bpm > 128 ? 60 / 45 : 1.8) + "s");
     st.classList.remove("enter"); void st.offsetWidth; st.classList.add("enter");
     // a lower drawing size, if the TV asked for one, is only ever applied here, while the screen is dark
@@ -585,7 +695,7 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
       if (slowRuns >= 2 && scale > .25) { pendingScale = Math.max(.25, (pendingScale || scale) * .8); slowRuns = 0; }
       frames = 0; sampleStart = now;
     }
-    if (!gl) return;
+    if (!gl || glLost || gl.isContextLost()) return;
     // fade out → change → fade in
     let bright;
     if (S.pending) {
@@ -762,6 +872,8 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
       if (m.t === "room") {
         window.__roomOn = !!m.on; document.body.classList.toggle("room", !!m.on);
         if (m.on && roomEl.src.indexOf("room.html") < 0) { roomReady = false; roomEl.src = "room.html?tv=1"; }
+        if (!m.on) setTimeout(() => { if (!window.__roomOn) { roomEl.src = "about:blank"; roomReady = false; roomQueue.length = 0; } }, 800);
+        toast(m.on ? "Record room" : "Now playing");
         return;
       }
       if (!roomReady) { roomQueue.push(m); if (roomQueue.length > 3000) roomQueue.shift(); return; }
@@ -788,6 +900,10 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
       if (typeof m === "string") { try { m = JSON.parse(m); } catch (e) { return; } }
       if (!m) return;
       if (m.stop) { stopStandin(); return; }
+      // Spotify is playing this song on the TV: this screen shows it (artwork, colours, look); its own player stops
+      if (m.show) { try { player.pause(); } catch (e) { } stopStandin(); window.__ext = true; sample(m.at || 0, m.dur || 0, true); try { show(m.show); } catch (e) { } set("playing"); return; }
+      // where Spotify is in the song (every couple of seconds): the beat and the bar follow it
+      if (m.ext) { window.__ext = true; sample(+m.ext.pos || 0, +m.ext.dur || 0, !!m.ext.playing); set(m.ext.playing ? "playing" : "paused"); return; }
       if (m.video) {
         try { player.pause(); } catch (e) { }
         if (m.media) { try { show(m.media); } catch (e) { } }
@@ -805,16 +921,35 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
       try { if (typeof m.seek === "number") yt.seekTo(m.seek, true); if (m.pause) yt.pauseVideo(); if (m.play) yt.playVideo(); } catch (e) { }
     }
     context.addCustomMessageListener(NS_SI, ev => standin(ev.data));
-    const read = playing => { try { sample(player.getCurrentTimeSec() || 0, player.getDurationSec() || 0, playing); } catch (e) { } };
+    const read = playing => { if (window.__ext) return; try { sample(player.getCurrentTimeSec() || 0, player.getDurationSec() || 0, playing); } catch (e) { } };
     const set = s => { document.body.classList.toggle("paused", s === "paused"); $("state").textContent = s === "paused" ? "Paused" : ""; };
     // the song itself is playing: the stand-in hands over
-    player.addEventListener(E.PLAYING, () => { stopStandin(); read(true); set("playing"); });
+    player.addEventListener(E.PLAYING, () => { stopStandin(); window.__ext = false; read(true); set("playing"); });
     player.addEventListener(E.PAUSE, () => { read(false); set("paused"); });
     player.addEventListener(E.SEEKED, () => { P.playing = false; read(true); });
     player.addEventListener(E.ENDED, () => { read(false); });
     // a queued song started by itself (no LOAD message comes for it): its picture and details follow
     player.addEventListener(E.PLAYER_LOAD_COMPLETE, () => { try { const m = player.getMediaInformation(); if (m) show(m); } catch (e) { } });
     setInterval(() => read(P.playing), 1000);
+    // ---- the TV remote: ↑↓ change the look, ← → previous / next song, OK cycles the display, OK twice the record room
+    window.__remote = true;
+    let okAt = 0, okTimer = null;
+    const ping = cmd => { if (!S.ctl) { toast("Update Crateworthy on the computer to use the remote"); return; } const i = new Image(); i.src = S.ctl + "/" + cmd + "?" + Date.now(); };
+    addEventListener("keydown", e => {
+      const k = e.key, c = e.keyCode;
+      if (window.__roomOn && roomEl.contentWindow && !(k === "Enter" || c === 13 || c === 23)) { roomEl.contentWindow.postMessage({ t: "key", key: k }, "*"); }
+      if (k === "ArrowUp" || c === 38) { e.preventDefault(); if (!window.__roomOn) nextLook(1); }
+      else if (k === "ArrowDown" || c === 40) { e.preventDefault(); if (!window.__roomOn) nextLook(-1); }
+      else if (k === "ArrowRight" || c === 39 || k === "MediaTrackNext") { e.preventDefault(); if (!window.__roomOn) { ping("next"); toast("Next song"); } }
+      else if (k === "ArrowLeft" || c === 37 || k === "MediaTrackPrevious") { e.preventDefault(); if (!window.__roomOn) { ping("prev"); toast("Previous song"); } }
+      else if (k === "Enter" || c === 13 || c === 23) {
+        e.preventDefault();
+        const now = performance.now();
+        if (now - okAt < 450) { clearTimeout(okTimer); okAt = 0; ping("room"); toast("Record room…"); return; }
+        okAt = now; clearTimeout(okTimer); okTimer = setTimeout(() => { if (!window.__roomOn) cycleView(); }, 460);
+      }
+    });
+    setTimeout(() => toast("Remote: ↑↓ look · ←→ song · OK display · OK twice record room", 6000), 2500);
     const options = new cast.framework.CastReceiverOptions();
     options.disableIdleTimeout = true; options.maxInactivity = 3600;
     // start as soon as a second is buffered (the computer serves the song from its own copy, so it keeps up)
