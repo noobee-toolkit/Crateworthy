@@ -10,6 +10,16 @@
   html, body { width: 100%; height: 100%; background: #050409; color: var(--ink); overflow: hidden;
     font-family: "Google Sans", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
   cast-media-player { display: none; }
+  /* the record room, full screen over everything while it's on */
+  #room { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 50; opacity: 0; pointer-events: none; transition: opacity 1.4s ease; background: #140d09; }
+  body.room #room { opacity: 1; }
+  /* the YouTube stand-in while the song is still being found */
+  .standin { position: fixed; right: 5.5vw; top: 7vh; width: 42vw; aspect-ratio: 16/9; border-radius: 1.4vh; overflow: hidden; z-index: 40; background: #000;
+    box-shadow: 0 4vh 9vh rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.08); opacity: 0; transform: translateY(-2vh) scale(.98); transition: opacity .8s, transform .8s; pointer-events: none; }
+  body.standin-on .standin { opacity: 1; transform: none; }
+  body.room .standin { right: 3vw; top: auto; bottom: 4vh; width: 26vw; z-index: 60; }
+  .standin iframe, .standin #yt { width: 100%; height: 100%; border: 0; display: block; }
+  .standin .lbl { position: absolute; left: 1.4vh; bottom: 1.2vh; padding: .6vh 1.2vh; border-radius: 1vh; background: rgba(0,0,0,.6); font-size: 1.7vh; color: var(--ink2); }
 
   /* the generative backdrop (WebGL), drawn at a reduced size and scaled up: it's all soft light, so nothing is lost */
   #gl { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.6s ease; }
@@ -130,6 +140,8 @@
 </style>
 </head>
 <body class="idle-on">
+  <iframe id="room" title="Record room" src="about:blank"></iframe>
+  <div class="standin" id="standin"><div id="yt"></div><div class="lbl">From YouTube while the song loads</div></div>
   <canvas id="gl"></canvas>
   <div class="shade"></div>
   <div class="idle"><div class="mark"></div><h1>Crateworthy</h1><p>Ready when you are</p></div>
@@ -603,7 +615,8 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, artTex); gl.uniform1i(U.uArt, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  function loop(now) { requestAnimationFrame(loop); frame(now); if (APP) drawViz(now); }
+  // the room covers the screen: the backdrop rests meanwhile (the TV draws one thing at a time)
+  function loop(now) { requestAnimationFrame(loop); if (window.__roomOn) return; frame(now); if (APP) drawViz(now); }
 
   function tick() {
     const cur = clock(), dur = P.dur;
@@ -739,15 +752,68 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     const player = context.getPlayerManager();
     player.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, req => { show(req.media); return req; });
     const E = cast.framework.events.EventType;
+
+    // ---- the record room: shown in a frame of its own page, fed by the computer over its own channel
+    const NS_ROOM = "urn:x-cast:com.crateworthy.room", NS_SI = "urn:x-cast:com.crateworthy.standin";
+    const roomEl = $("room"); let roomReady = false; const roomQueue = [];
+    function roomMsg(m) {
+      if (!m) return;
+      if (typeof m === "string") { try { m = JSON.parse(m); } catch (e) { return; } }
+      if (m.t === "room") {
+        window.__roomOn = !!m.on; document.body.classList.toggle("room", !!m.on);
+        if (m.on && roomEl.src.indexOf("room.html") < 0) { roomReady = false; roomEl.src = "room.html?tv=1"; }
+        return;
+      }
+      if (!roomReady) { roomQueue.push(m); if (roomQueue.length > 3000) roomQueue.shift(); return; }
+      roomEl.contentWindow.postMessage(m, "*");
+    }
+    window.addEventListener("message", ev => {
+      if (ev.source === roomEl.contentWindow && ev.data && ev.data.cmd === "ready") { roomReady = true; roomQueue.splice(0).forEach(m => roomEl.contentWindow.postMessage(m, "*")); }
+    });
+    context.addCustomMessageListener(NS_ROOM, ev => roomMsg(ev.data));
+
+    // ---- the YouTube stand-in: plays here while the computer is still finding the song, until the song itself plays
+    let yt = null, ytApi = null;
+    function loadYt() {
+      if (ytApi) return ytApi;
+      ytApi = new Promise(res => { window.onYouTubeIframeAPIReady = () => res(); const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s); });
+      return ytApi;
+    }
+    function stopStandin() {
+      if (yt) { try { yt.destroy(); } catch (e) { } yt = null; }
+      if (!$("yt")) { const d = document.createElement("div"); d.id = "yt"; $("standin").prepend(d); }
+      document.body.classList.remove("standin-on");
+    }
+    async function standin(m) {
+      if (typeof m === "string") { try { m = JSON.parse(m); } catch (e) { return; } }
+      if (!m) return;
+      if (m.stop) { stopStandin(); return; }
+      if (m.video) {
+        try { player.pause(); } catch (e) { }
+        if (m.media) { try { show(m.media); } catch (e) { } }
+        await loadYt();
+        stopStandin();
+        document.body.classList.add("standin-on");
+        yt = new YT.Player("yt", { videoId: m.video, host: "https://www.youtube.com",
+          playerVars: { autoplay: 1, start: Math.floor(m.at || 0), controls: 0, rel: 0, modestbranding: 1, playsinline: 1, origin: location.origin },
+          events: { onReady: e => { try { e.target.unMute(); e.target.setVolume(100); e.target.playVideo(); } catch (x) { } }, onError: () => stopStandin() } });
+        return;
+      }
+      if (!yt) return;
+      try { if (typeof m.seek === "number") yt.seekTo(m.seek, true); if (m.pause) yt.pauseVideo(); if (m.play) yt.playVideo(); } catch (e) { }
+    }
+    context.addCustomMessageListener(NS_SI, ev => standin(ev.data));
     const read = playing => { try { sample(player.getCurrentTimeSec() || 0, player.getDurationSec() || 0, playing); } catch (e) { } };
     const set = s => { document.body.classList.toggle("paused", s === "paused"); $("state").textContent = s === "paused" ? "Paused" : ""; };
-    player.addEventListener(E.PLAYING, () => { read(true); set("playing"); });
+    // the song itself is playing: the stand-in hands over
+    player.addEventListener(E.PLAYING, () => { stopStandin(); read(true); set("playing"); });
     player.addEventListener(E.PAUSE, () => { read(false); set("paused"); });
     player.addEventListener(E.SEEKED, () => { P.playing = false; read(true); });
     player.addEventListener(E.ENDED, () => { read(false); });
     setInterval(() => read(P.playing), 1000);
     const options = new cast.framework.CastReceiverOptions();
     options.disableIdleTimeout = true; options.maxInactivity = 3600;
+    options.customNamespaces = { [NS_ROOM]: cast.framework.system.MessageType.JSON, [NS_SI]: cast.framework.system.MessageType.JSON };
     context.start(options);
   }
   // hooks for checking the design off the TV
