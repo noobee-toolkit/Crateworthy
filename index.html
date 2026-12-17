@@ -810,9 +810,13 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
     player.addEventListener(E.PAUSE, () => { read(false); set("paused"); });
     player.addEventListener(E.SEEKED, () => { P.playing = false; read(true); });
     player.addEventListener(E.ENDED, () => { read(false); });
+    // a queued song started by itself (no LOAD message comes for it): its picture and details follow
+    player.addEventListener(E.PLAYER_LOAD_COMPLETE, () => { try { const m = player.getMediaInformation(); if (m) show(m); } catch (e) { } });
     setInterval(() => read(P.playing), 1000);
     const options = new cast.framework.CastReceiverOptions();
     options.disableIdleTimeout = true; options.maxInactivity = 3600;
+    // start as soon as a second is buffered (the computer serves the song from its own copy, so it keeps up)
+    const pc = new cast.framework.PlaybackConfig(); pc.autoResumeDuration = 1; pc.autoPauseDuration = 0.5; options.playbackConfig = pc;
     options.customNamespaces = { [NS_ROOM]: cast.framework.system.MessageType.JSON, [NS_SI]: cast.framework.system.MessageType.JSON };
     context.start(options);
   }
