@@ -796,7 +796,9 @@ float kick() { float b = uBeatT; float beat = smoothstep(0.0, 0.22, b) * (1.0 - 
         document.body.classList.add("standin-on");
         yt = new YT.Player("yt", { videoId: m.video, host: "https://www.youtube.com",
           playerVars: { autoplay: 1, start: Math.floor(m.at || 0), controls: 0, rel: 0, modestbranding: 1, playsinline: 1, origin: location.origin },
-          events: { onReady: e => { try { e.target.unMute(); e.target.setVolume(100); e.target.playVideo(); } catch (x) { } }, onError: () => stopStandin() } });
+          events: { onReady: e => { try { e.target.unMute(); e.target.setVolume(100); e.target.playVideo(); } catch (x) { } },
+                    // YouTube refusing the video (101/150: not allowed in other apps): said on screen, not silently
+                    onError: e => { stopStandin(); $("state").textContent = "YouTube wouldn't play this video here (" + (e && e.data) + ")"; setTimeout(() => { if ($("state").textContent.startsWith("YouTube")) $("state").textContent = ""; }, 8000); } } });
         return;
       }
       if (!yt) return;
